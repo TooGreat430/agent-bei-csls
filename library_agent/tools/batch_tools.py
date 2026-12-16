@@ -32,10 +32,10 @@ MIN_WAIT = 10.0
 
 # jenis -> (nama fungsi di modul, parameter yang boleh diisi dari item)
 KINDS = {
-    "harga": ("report_tools", "generate_price_dashboard", ("period", "compare_period", "title")),
-    "industri": ("report_tools", "generate_industry_report", ("period", "competitor", "title")),
-    "planogram": ("report_tools", "generate_planogram_report", ("period", "compare_period", "title", "focus")),
-    "battlefield": ("report_tools", "generate_battlefield_report", ("period", "compare_period", "title", "focus")),
+    "harga": ("report_tools", "generate_price_dashboard", ("period", "compare_period", "title", "modifikasi")),
+    "industri": ("report_tools", "generate_industry_report", ("period", "competitor", "title", "modifikasi")),
+    "planogram": ("report_tools", "generate_planogram_report", ("period", "compare_period", "title", "focus", "modifikasi")),
+    "battlefield": ("report_tools", "generate_battlefield_report", ("period", "compare_period", "title", "focus", "modifikasi")),
     "custom": ("report_tools", "generate_custom_report", ("request", "source", "period", "data_questions", "file_id",
                                                           "instruction_doc_id")),
     "rfm": ("rfm_tools", "analisis_rfm", ("region", "cutoff", "fokus")),

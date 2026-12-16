@@ -88,7 +88,7 @@ ATURAN ANGKA (PALING PENTING — diperiksa kode)
 - Selisih dua angka data boleh ditulis (hitung dengan teliti). Jangan menghitung rasio/proyeksi baru.
 - ANGKA KUNCI WAJIB berikut adalah hasil analitik yang sudah dilihat user — SEMUANYA harus muncul di deck (di kartu,
   chart, tabel, atau teks): {key}
-{feedback}
+{template}{feedback}
 {guide}
 FORMAT OUTPUT: HANYA satu objek JSON (tanpa teks lain, tanpa ```), bentuknya:
 {{"judul":"judul deck berupa kesimpulan","subjudul":"...","periode":"...","sumber":"...","format_angka":"id",
@@ -106,6 +106,24 @@ diperbaiki (JSON utuh, bukan potongan). Masalah yang harus diperbaiki:
 {issues}
 DECK SEBELUMNYA:
 {previous}
+"""
+
+TEMPLATE_MOD = """
+MODE TEMPLATE + MODIFIKASI USER (menggantikan aturan "user tidak menyebut isi" di atas)
+User meminta laporan TEMPLATE baku "{name}" DENGAN catatan modifikasi. Susun deck dengan:
+1. Kerangka template di bawah sebagai dasar (bagian, definisi, aturan perhitungan, status, audiens tetap berlaku).
+2. SEMUA modifikasi user WAJIB diterapkan dan diprioritaskan di atas kerangka template: halaman boleh dipisah,
+   ditambah, diurutkan ulang, diperdalam, atau diganti jenis chart-nya sesuai catatan user. Contoh: "pisahkan PCO dan
+   MCO" -> setiap bagian analisis dibuat halaman terpisah per segmen; "tampilkan angka X untuk setiap produk" ->
+   tabel/heatmap berisi SELURUH produk (tabel boleh berlanjut ke beberapa halaman); "bar chart & heatmap" -> pakai
+   papan_skor/perbandingan dan heatmap; "untuk C-Level, Brand Manager, Sales Regional" -> rekomendasi & prioritas per
+   audiens.
+3. Jika modifikasi meminta data yang TIDAK ADA di DATA, jangan mengarang: tulis di "catatan" halaman terkait bahwa
+   data tersebut belum tersedia di sumber, lalu lanjutkan dengan data yang ada.
+4. Jangan menulis bahwa template "tidak bisa diubah".
+KERANGKA TEMPLATE:
+{outline}
+MODIFIKASI USER: {mods}
 """
 
 FEEDBACK = """
@@ -279,7 +297,7 @@ def parse_storyboard(text: str) -> dict | None:
 
 
 def build_prompt(request: str, label: str, data_text: str, keys: list[dict], issues: list[str] | None = None,
-                 previous: dict | None = None, feedback: str = "") -> str:
+                 previous: dict | None = None, feedback: str = "", template: dict | None = None) -> str:
     key = "; ".join(f"{k['angka']} ({k['konteks'][:90]})" for k in keys) or "(tidak ada daftar khusus)"
     extra = ""
     if feedback and previous:
@@ -287,8 +305,12 @@ def build_prompt(request: str, label: str, data_text: str, keys: list[dict], iss
     elif issues and previous:
         extra = REVISE.format(issues="\n".join(f"- {x}" for x in issues),
                               previous=json.dumps(previous, ensure_ascii=False)[:60000])
+    tmpl = ""
+    if template and template.get("mods"):
+        tmpl = TEMPLATE_MOD.format(name=template.get("name", "-"), outline=template.get("outline", "-"),
+                                   mods=template["mods"])
     return PROMPT.format(request=request or "laporan lengkap dari hasil analisis", label=label or "-", key=key,
-                         feedback=extra, guide=COMPONENT_GUIDE, data=(data_text or "")[:MAX_DATA_CHARS])
+                         template=tmpl, feedback=extra, guide=COMPONENT_GUIDE, data=(data_text or "")[:MAX_DATA_CHARS])
 
 
 def _call_model(prompt: str, timeout: float, images=None) -> str | None:
@@ -433,7 +455,8 @@ def finalize(sb: dict, keys: list[dict], ev: dict) -> dict:
 # ---------------------------------------------------------------------------------------------- utama
 def make_report(request: str, data_text: str, keys: list[dict], formats=("pptx", "pdf", "html"), title: str = "",
                 label: str = "", budget: float = 240.0, previous: dict | None = None, feedback: str = "",
-                images=None, use_model: bool = True) -> dict[str, Any]:
+                images=None, use_model: bool = True, template: dict | None = None) -> dict[str, Any]:
+    """template = {"name", "outline", "mods"}: laporan template baku dengan catatan modifikasi user."""
     from . import render_report
 
     t0 = time.monotonic()
@@ -442,7 +465,8 @@ def make_report(request: str, data_text: str, keys: list[dict], formats=("pptx",
                                                                          if previous and feedback else []))
     source, revised = "claude", False
     t1 = time.monotonic()
-    text = _call_model(build_prompt(request, label, data_text, keys, previous=previous, feedback=feedback),
+    text = _call_model(build_prompt(request, label, data_text, keys, previous=previous, feedback=feedback,
+                                    template=template),
                        left() - RENDER_RESERVE, images) if use_model else None
     first_dur = time.monotonic() - t1
     sb = parse_storyboard(text) if text else None
@@ -457,7 +481,7 @@ def make_report(request: str, data_text: str, keys: list[dict], formats=("pptx",
         ev = evaluate(sb, pool, keys)
     if source == "claude" and ev["issues"] and left() - RENDER_RESERVE > max(MIN_REVISE, first_dur * 1.1):
         logger.info("Storyboard: %d masalah, revisi sekali: %s", len(ev["issues"]), ev["issues"][:6])
-        text2 = _call_model(build_prompt(request, label, data_text, keys, ev["issues"], sb), left() - RENDER_RESERVE,
+        text2 = _call_model(build_prompt(request, label, data_text, keys, ev["issues"], sb, template=template), left() - RENDER_RESERVE,
                             images)
         sb2 = parse_storyboard(text2) if text2 else None
         if sb2 is not None:

@@ -1,7 +1,7 @@
 # Marketing Insight Assistant — ADK agent untuk PT Pertamina Lubricants (PTPL)
 
 Vendor: tim mii.co.id (Jason Kusuma). Klien: tim MIR PTPL (user NON-IT). Bahasa ke user & dokumen: **Indonesia**.
-Agent ADK di Agent Engine, dipakai lewat **Gemini Enterprise (GE)**. Versi terakhir: **v3.7** (329 uji; v3.6 = 278).
+Agent ADK di Agent Engine, dipakai lewat **Gemini Enterprise (GE)**. Versi terakhir: **v3.7.1** (343 uji; v3.6 = 278).
 Detail lengkap: `README.md` (fitur per versi), `PANDUAN_DEPLOY_V3.6.md` (deploy terbaru; v3.5 untuk riwayat), `PANDUAN_SELLOUT.md`,
 `PANDUAN_CLAUDE_DAN_SKILL.md`. Pengetahuan non-kode di `docs/knowledge/`: `keputusan.md` (keputusan + alasan per
 versi), `insiden.md` (riwayat error & log), `biaya_sizing.md` (sizing & tarif), `klien.md` (konteks & ekspektasi
@@ -47,6 +47,7 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
   lanjutan, lampiran, deck darurat) → `render_pptx` (chart native)/`render_pdf`/`render_html`; `quality` (review, coverage);
   `planner` (storyboard Claude, `key_numbers`, `Pool` pemeriksa angka, 1 revisi, `fallback_storyboard`, `make_report`)
   · `tools/visual_report_tools.py` (`buat_laporan_visual`, `revisi_laporan_visual`; bahan dari `report_tools._gather_source`)
+  · `tools/template_mod.py` (template baku + `modifikasi` user → dataset template → perencana visual; gagal → template baku)
 - `custom_report.py` + `report_assets/custom_prompts/*.txt` (prompt MIR per domain) · `ptpl_design.py`, `html_convert.py`
 - `usage.py` meteran & batas biaya · `config.py` (`live()` = settings.json, cache 5 menit)
 
@@ -56,6 +57,8 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
 - Laporan: HTML/PDF/PPTX (atau DOCX lewat skill), template PTPL; **tidak pernah TXT/MD**. Tawarkan laporan (ya/tidak)
   setelah analisis; tanyakan format bila belum disebut. **Default = `buat_laporan_visual`** (isi disusun sendiri, user
   tidak ditanya isi; langsung final). Laporan custom (template/prompt milik user): DRAFT → approve → konversi.
+  **Template baku + catatan modifikasi user** (pisah halaman PCO/MCO, metrik per produk, jenis chart, audiens) →
+  tool template dengan `modifikasi=...`; DILARANG menolak ("template tetap") atau mengalihkan ke laporan custom.
 - **Angka tidak pernah dibulatkan** di laporan (desimal asli; `theme.fmt` dec = minimum). Angka kunci hasil analitik
   wajib masuk laporan (pemeriksa + lampiran angka kunci).
 - **Tidak ada error teknis ke user**: setiap fitur punya jalur cadangan; pesan gagal tanpa istilah teknis

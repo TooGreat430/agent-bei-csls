@@ -8,6 +8,8 @@ Per KIMAP (head-to-head PTPL vs kompetitor utama = brand kompetitor dengan carry
   Pembanding = brand head-to-head bila sampel harganya cukup, selain itu rata-rata kompetitor di KIMAP yang sama.
   ✓ jika PTPL lebih murah.
 - EKONOMI OUTLET: gap margin/L = margin PTPL − margin kompetitor. ✓ jika ≥ 0.
+- TOV/L (Total Outlet Value, komersial) = (margin survei + trade promo + loyalty) / liter; ditampilkan per KIMAP
+  (PTPL, kompetitor, gap) sebagai informasi — tidak mengubah status.
 - PLANOGRAM: rasio carry PTPL/kompetitor ≥ ambang (default 70%) DAN gap AV ≥ 0 -> ✓.
 - Status: Pemenang Kompetitif · Gap Eksekusi · Gap Ekonomi · Gap Ekonomi + Eksekusi · Gap Harga ·
   Double Jeopardy (harga ✕ dan planogram ✕) · Data harga belum tersedia.
@@ -18,6 +20,7 @@ Carry outlet = exposure, BUKAN market share. Data survei = asosiasi, bukan sebab
 """
 from __future__ import annotations
 
+import logging
 import math
 import re
 from typing import Any
@@ -25,6 +28,8 @@ from typing import Any
 import pandas as pd
 
 from .planogram_data import SR_ORDER, _r
+
+logger = logging.getLogger(__name__)
 
 SOURCE_LABEL = "Survey Response Report Retail × Planogram Marketing Intelligence (VM_PLANOGRAM)"
 STATUSES = ["Pemenang Kompetitif", "Gap Eksekusi", "Gap Ekonomi", "Gap Ekonomi + Eksekusi", "Gap Harga",
@@ -43,7 +48,8 @@ WITH base AS (
     UPPER(TRIM(BRAND)) AS BRAND, UPPER(TRIM(QNR)) AS QNR,
     SAFE_DIVIDE(CAST(HARGA_JUAL AS FLOAT64), {content}) AS HJ_L,
     SAFE_DIVIDE(CAST(HTO AS FLOAT64), {content}) AS HTO_L,
-    SAFE_DIVIDE(CAST(MARGIN_SURVEY AS FLOAT64), {content}) AS MARG_L
+    SAFE_DIVIDE(CAST(MARGIN_SURVEY AS FLOAT64), {content}) AS MARG_L,
+    {tov} AS TOV_L
   FROM `{table}`
   WHERE AVAILABILITY = '1' AND OUTLIER_HTO = 'DATA USE' AND OUTLIER_HET = 'DATA USE'
     AND KIMAP IS NOT NULL AND {content} > 0
@@ -52,12 +58,14 @@ WITH base AS (
 )
 SELECT IF(D BETWEEN @a_start AND @a_end, 'A', 'B') AS PERIOD, SR, SEGMENT, USAGE, VISCOSITY, KIMAP, BRAND, QNR,
   SUM(HJ_L) AS S_HJ, COUNT(HJ_L) AS N_HJ, SUM(HTO_L) AS S_HTO, COUNT(HTO_L) AS N_HTO,
-  SUM(MARG_L) AS S_MARG, COUNT(MARG_L) AS N_MARG
+  SUM(MARG_L) AS S_MARG, COUNT(MARG_L) AS N_MARG, SUM(TOV_L) AS S_TOV, COUNT(TOV_L) AS N_TOV
 FROM base
 GROUP BY PERIOD, SR, SEGMENT, USAGE, VISCOSITY, KIMAP, BRAND, QNR
 """
 PRICE_COLS = ["PERIOD", "SR", "SEGMENT", "USAGE", "VISCOSITY", "KIMAP", "BRAND", "QNR",
-              "S_HJ", "N_HJ", "S_HTO", "N_HTO", "S_MARG", "N_MARG"]
+              "S_HJ", "N_HJ", "S_HTO", "N_HTO", "S_MARG", "N_MARG", "S_TOV", "N_TOV"]
+TOV_SQL = ("SAFE_DIVIDE(SAFE_CAST(MARGIN_SURVEY AS FLOAT64) + IFNULL(SAFE_CAST(TRADE_PROMO AS FLOAT64), 0) "
+           "+ IFNULL(SAFE_CAST(LOYALTY AS FLOAT64), 0), {content})")
 
 
 # ==========================================================================
@@ -74,9 +82,18 @@ def fetch_retail(period_a: dict, period_b: dict | None, table: str) -> pd.DataFr
     pb = period_b or {"start": "0000-00-00", "end": "0000-00-00"}
     params = [bigquery.ScalarQueryParameter(n, "STRING", v) for n, v in (
         ("a_start", period_a["start"]), ("a_end", period_a["end"]), ("b_start", pb["start"]), ("b_end", pb["end"]))]
-    job = bigquery_client().query(RETAIL_SQL.format(table=table, content=VALID_CONTENT_SQL),
-                                  job_config=bigquery.QueryJobConfig(query_parameters=params))
-    return pd.DataFrame(normalize_rows([dict(r.items()) for r in job.result()]), columns=PRICE_COLS)
+    def run(tov: str):
+        sql = RETAIL_SQL.format(table=table, content=VALID_CONTENT_SQL, tov=tov)
+        job = bigquery_client().query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
+        return pd.DataFrame(normalize_rows([dict(r.items()) for r in job.result()]), columns=PRICE_COLS)
+
+    try:
+        return run(TOV_SQL.format(content=VALID_CONTENT_SQL))
+    except Exception as exc:  # noqa: BLE001  (kolom TRADE_PROMO/LOYALTY tidak ada -> tanpa TOV)
+        if "Unrecognized name" not in str(exc):
+            raise
+        logger.warning("Kolom TOV tidak tersedia di %s; battlefield tanpa TOV: %s", table, str(exc)[:160])
+        return run("CAST(NULL AS FLOAT64)")
 
 
 def retail_rows_from_frame(prepared: pd.DataFrame, period_a: dict, period_b: dict | None) -> pd.DataFrame:
@@ -103,10 +120,12 @@ def retail_rows_from_frame(prepared: pd.DataFrame, period_a: dict, period_b: dic
         "BRAND": d[c("BRAND")].astype(str).str.strip().str.upper(),
         "QNR": d[c("QNR")].astype(str).str.strip().str.upper() if c("QNR") else "",
         "HJ": d["HJ_L"], "HTO": d["HTO_L"] if "HTO_L" in d else float("nan"),
-        "MARG": d["MARG_L"] if "MARG_L" in d else float("nan")})
+        "MARG": d["MARG_L"] if "MARG_L" in d else float("nan"),
+        "TOV": (d["TOV"] / d["CONTENT_VALID"]) if "TOV" in d and "CONTENT_VALID" in d else float("nan")})
     g = out.groupby(PRICE_COLS[:8], dropna=False)
     agg = g.agg(S_HJ=("HJ", "sum"), N_HJ=("HJ", "count"), S_HTO=("HTO", "sum"), N_HTO=("HTO", "count"),
-                S_MARG=("MARG", "sum"), N_MARG=("MARG", "count")).reset_index()
+                S_MARG=("MARG", "sum"), N_MARG=("MARG", "count"), S_TOV=("TOV", "sum"),
+                N_TOV=("TOV", "count")).reset_index()
     return agg[PRICE_COLS]
 
 
@@ -114,6 +133,8 @@ def retail_rows_from_frame(prepared: pd.DataFrame, period_a: dict, period_b: dic
 # Helper perhitungan
 # ==========================================================================
 def _mean(df: pd.DataFrame, metric: str) -> tuple[float | None, int]:
+    if f"N_{metric}" not in df:
+        return None, 0
     n = int(df[f"N_{metric}"].sum()) if not df.empty else 0
     return (_r(df[f"S_{metric}"].sum() / n, 0) if n else None), n
 
@@ -221,7 +242,8 @@ def build_dataset(plan_rows: pd.DataFrame, price_rows: pd.DataFrame, period_a: d
         hj, n = _mean(k, "HJ")
         marg, nm = _mean(k, "MARG")
         hto, _ = _mean(k, "HTO")
-        return {"hj": hj, "n": n, "marg": marg, "n_marg": nm, "hto": hto}
+        tov, nt = _mean(k, "TOV")
+        return {"hj": hj, "n": n, "marg": marg, "n_marg": nm, "hto": hto, "tov": tov, "n_tov": nt}
 
     def ptpl_name(kimap: str) -> str | None:
         k = PA[(PA["KIMAP"] == kimap) & (PA["BRAND"] == "PERTAMINA")] if not PA.empty else PA
@@ -290,6 +312,9 @@ def build_dataset(plan_rows: pd.DataFrame, price_rows: pd.DataFrame, period_a: d
             "hj_ptpl": pp_.get("hj"), "hj_comp": pc.get("hj"), "n_price_ptpl": pp_.get("n", 0),
             "n_price_comp": pc.get("n", 0), "price_adv": adv, "price_ok": price_ok,
             "marg_ptpl": pp_.get("marg"), "marg_comp": pc.get("marg"), "eco_gap": eco_gap, "eco_ok": eco_ok,
+            "tov_ptpl": pp_.get("tov"), "tov_comp": pc.get("tov"),
+            "tov_gap": _r(pp_["tov"] - pc["tov"], 0) if pp_.get("tov") is not None and pc.get("tov") is not None
+            else None,
             "plan_ok": plan_ok, "status": classify(price_ok, eco_ok, plan_ok),
             "price_adv_b": adv_b, "av_gap_b": av_gap_b,
             "price_adv_delta": _r(adv - adv_b) if adv is not None and adv_b is not None else None,
@@ -347,7 +372,8 @@ def dataset_numbers(ds: dict[str, Any]) -> list[float]:
 def compact(ds: dict[str, Any], n_pairs: int = 15) -> dict[str, Any]:
     """Ringkasan dataset untuk Gemini (narasi/insight) — angka apa adanya."""
     keep = ("kimap", "segmen", "usage", "viscosity", "ptpl", "h2h", "h2h_series", "price_basis", "out_ptpl", "out_comp",
-            "ratio", "av_ptpl", "av_comp", "av_gap", "hj_ptpl", "hj_comp", "price_adv", "eco_gap", "status",
+            "ratio", "av_ptpl", "av_comp", "av_gap", "hj_ptpl", "hj_comp", "price_adv", "marg_ptpl", "marg_comp",
+            "eco_gap", "tov_ptpl", "tov_comp", "tov_gap", "status",
             "price_adv_delta", "av_gap_delta", "comp_delta_out", "comp_threat", "weak_sr")
     return {"periode": ds["period"], "nasional": ds.get("national"), "jumlah_status": ds.get("status_counts"),
             "status_per_segmen": ds.get("status_by_segment"),

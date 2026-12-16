@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from google.adk.tools import ToolContext
 
 from .. import insights, report_engine
 from ..clients import get_user_id
+from . import template_mod
 from .rfm_tools import RFM_TOOLS, heavy_turn, is_rfm_request
 from .visual_report_tools import VISUAL_TOOLS, buat_laporan_visual, revisi_laporan_visual  # noqa: F401
 
@@ -67,7 +69,8 @@ def _render_dashboard(pages: list, meta: dict, fmt: str) -> bytes:
 
 
 def generate_price_dashboard(tool_context: ToolContext, period: str = "", compare_period: str = "",
-                             output_format: str = "", title: str = "", file_id: str = "") -> dict[str, Any]:
+                             output_format: str = "", title: str = "", file_id: str = "",
+                             modifikasi: str = "") -> dict[str, Any]:
     """Membuat LAPORAN (dashboard daya saing harga retail) langsung dari data BigQuery.
 
     Ini SATU-SATUNYA cara membuat laporan. Gunakan untuk semua permintaan laporan, termasuk
@@ -81,9 +84,14 @@ def generate_price_dashboard(tool_context: ToolContext, period: str = "", compar
         compare_period: Periode pembanding (opsional, HANYA jika user meminta perbandingan), format sama.
         output_format: "pdf", "pptx" (PowerPoint), atau "html". Kosongkan jika user belum menyebut.
         title: Judul laporan (opsional).
+        modifikasi: Catatan modifikasi user atas template, apa adanya (mis. "pisahkan halaman PCO dan MCO, tampilkan
+            TOV per produk, pakai bar chart & heatmap, untuk C-Level/Brand Manager/Sales Regional Manager"). Isi bila
+            user meminta perubahan isi/halaman/chart/audiens/detail; template akan DISESUAIKAN (bukan ditolak).
     """
     from .. import price_dashboard, price_data
     from ..config import live, settings
+
+    t0 = time.monotonic()
 
     frame, entry = (None, None)
     if file_id.strip():
@@ -129,6 +137,12 @@ def generate_price_dashboard(tool_context: ToolContext, period: str = "", compar
         dataset["source_label"] = f"File unggahan {entry['filename']}"
     if not dataset["has_data"]:
         return {"status": "error", "message": f"Tidak ada data survei untuk periode {pa['label']}. Coba periode lain."}
+    mod_note = ""
+    if modifikasi.strip():
+        got = template_mod.render(tool_context, "harga", dataset, modifikasi, output_format, fmt, title.strip(), t0)
+        if got:
+            return got
+        mod_note = template_mod.FALLBACK_NOTE
     has_b = any(r["PERIOD"] == "B" for r in agg)
     company = live("company_name")
     narrative = price_dashboard.generate_narrative(dataset, company)
@@ -150,7 +164,7 @@ def generate_price_dashboard(tool_context: ToolContext, period: str = "", compar
                                               "pembanding": pb["label"] if pb else None})
     note = "" if not pb or has_b else f" Data periode pembanding {pb['label']} tidak ditemukan, jadi kolom tren kosong."
     logger.info("Dashboard dibuat: %s (%s)", title, fmt)
-    return {"status": "ok", "report_title": title, **links, "message": f"Dashboard siap.{note}"}
+    return {"status": "ok", "report_title": title, **links, "message": f"Dashboard siap.{note}{mod_note}"}
 
 
 def preview_price_dashboard(tool_context: ToolContext, output_format: str = "") -> dict[str, Any]:
@@ -223,7 +237,8 @@ def _industry_period(tool_context: ToolContext, period: str) -> str:
 
 
 def generate_industry_report(tool_context: ToolContext, period: str = "", output_format: str = "",
-                             competitor: str = "", title: str = "", file_id: str = "") -> dict[str, Any]:
+                             competitor: str = "", title: str = "", file_id: str = "",
+                             modifikasi: str = "") -> dict[str, Any]:
     """Membuat laporan "Price Competitiveness Analysis — B2B Segment" (INDUSTRI) dari survei industri BigQuery.
 
     One-pager: tombol Early/Next Stage, KPI per kategori produk & segmen customer, matriks gap per zona
@@ -237,10 +252,15 @@ def generate_industry_report(tool_context: ToolContext, period: str = "", output
         competitor: Merek pembanding (default dari pengaturan, mis. SHELL).
         title: Judul laporan (opsional).
         file_id: Isi (mis. "f1") jika laporan dibuat dari FILE unggahan format survei industri, bukan BigQuery.
+        modifikasi: Catatan modifikasi user atas template, apa adanya (mis. "pisahkan halaman PCO dan MCO, tampilkan
+            TOV per produk, pakai bar chart & heatmap, untuk C-Level/Brand Manager/Sales Regional Manager"). Isi bila
+            user meminta perubahan isi/halaman/chart/audiens/detail; template akan DISESUAIKAN (bukan ditolak).
     """
     from .. import industry_data as idm
     from .. import industry_report as ir
     from ..config import live
+
+    t0 = time.monotonic()
 
     frame, entry = (None, None)
     if file_id.strip():
@@ -284,6 +304,12 @@ def generate_industry_report(tool_context: ToolContext, period: str = "", output
         if ds["unmatched"]:
             msg += " Nama produk di data tidak cocok dengan daftar produk fokus; contoh: " + ", ".join(ds["unmatched"][:5])
         return {"status": "error", "message": msg}
+    mod_note = ""
+    if modifikasi.strip():
+        got = template_mod.render(tool_context, "industri", ds, modifikasi, output_format, fmt, title.strip(), t0)
+        if got:
+            return got
+        mod_note = template_mod.FALLBACK_NOTE
     company = live("company_name")
     narr = ir.generate_narrative(ds, comps[0])
     title = title.strip() or f"Price Competitiveness B2B {pa['label']}"
@@ -294,7 +320,7 @@ def generate_industry_report(tool_context: ToolContext, period: str = "", output
     note = ""
     if ds["unmatched"]:
         note = f" Catatan: {len(ds['unmatched'])} nama produk di data tidak termasuk produk fokus dan tidak dihitung."
-    return {"status": "ok", "report_title": title, **links, "message": "Laporan industri siap." + note}
+    return {"status": "ok", "report_title": title, **links, "message": "Laporan industri siap." + note + mod_note}
 
 
 def preview_industry_report(tool_context: ToolContext, output_format: str = "") -> dict[str, Any]:
@@ -328,7 +354,7 @@ preview_industry_report = _logged(preview_industry_report)
 # Pilihan laporan
 # ==========================================================================
 def list_report_options() -> dict[str, Any]:
-    """Pilihan laporan yang tersedia: TEMPLATE (isi & tata letak tetap) atau CUSTOM (disusun bebas oleh model
+    """Pilihan laporan yang tersedia: TEMPLATE (kerangka baku, bisa disesuaikan lewat modifikasi) atau CUSTOM (disusun bebas oleh model
     utama dengan design system PTPL, mengikuti prompt laporan MIR). Tampilkan ke user saat jenis belum jelas."""
     return {"status": "ok",
             "template": [
@@ -345,6 +371,8 @@ def list_report_options() -> dict[str, Any]:
                         "white space, Sales Region, action matrix",
                  "format": ["pdf", "pptx", "html"], "tool": "generate_battlefield_report"}],
             "catatan": "Gabungan sumber hanya Retail × Planogram; Industri tidak bisa digabung (kunci produk berbeda).",
+            "modifikasi_template": ("Semua template bisa disesuaikan dengan catatan user (pisah halaman per segmen, "
+                                    "metrik per produk, jenis chart, audiens, versi detail) lewat parameter modifikasi."),
             "custom": {"sumber": ["retail", "industri", "planogram", "retail + planogram (gabungan)",
                                   "sellout (Selling Out Intelligence — hanya custom, belum ada template)", "file unggahan"],
                        "format": ["html", "pdf", "pptx"], "instruksi_tambahan": "dokumen unggahan (prompt/template) bisa dipakai lewat instruction_doc_id",
@@ -376,7 +404,7 @@ def _planogram_file_rows(tool_context: ToolContext, file_id: str, pa: dict, pb: 
 
 def generate_planogram_report(tool_context: ToolContext, period: str = "", compare_period: str = "",
                               output_format: str = "", title: str = "", file_id: str = "",
-                              focus: str = "") -> dict[str, Any]:
+                              focus: str = "", modifikasi: str = "") -> dict[str, Any]:
     """Membuat laporan TEMPLATE "Kinerja Planogram PTPL vs Kompetitor" (6 halaman, gaya design system PTPL).
 
     Isi: ringkasan eksekutif (KPI), sebaran outlet per SR (carry & ND), posisi per viskositas, availability &
@@ -389,12 +417,17 @@ def generate_planogram_report(tool_context: ToolContext, period: str = "", compa
         title: Judul laporan (opsional).
         file_id: Isi (mis. "f1") jika laporan dibuat dari FILE unggahan berformat VM_PLANOGRAM, bukan BigQuery.
         focus: Penekanan tambahan dari user untuk narasi (opsional, mis. "fokus MCO Automatic di SR5").
+        modifikasi: Catatan modifikasi user atas template, apa adanya (mis. "pisahkan halaman PCO dan MCO, tampilkan
+            TOV per produk, pakai bar chart & heatmap, untuk C-Level/Brand Manager/Sales Regional Manager"). Isi bila
+            user meminta perubahan isi/halaman/chart/audiens/detail; template akan DISESUAIKAN (bukan ditolak).
     """
     from .. import data_engine as de
     from .. import planogram_data as pdm
     from .. import planogram_report as pr
     from .. import ptpl_design
     from ..config import live
+
+    t0 = time.monotonic()
 
     fmt = report_engine.normalize_format(output_format)
     if not fmt:
@@ -429,6 +462,13 @@ def generate_planogram_report(tool_context: ToolContext, period: str = "", compa
         ds["source_label"] = f"File unggahan {entry['filename']} (format VM_PLANOGRAM)"
     if not ds["has_data"]:
         return {"status": "error", "message": f"Tidak ada data oli mesin untuk {pa['label']}. Coba periode lain."}
+    mod_note = ""
+    if modifikasi.strip():
+        got = template_mod.render(tool_context, "planogram", ds, " ".join(x for x in (modifikasi.strip(), focus.strip()) if x),
+                                  output_format, fmt, title.strip(), t0)
+        if got:
+            return got
+        mod_note = template_mod.FALLBACK_NOTE
     narr = pr.generate_narrative(ds, live("company_name"), focus)
     pages = pr.build_pages(ds, narr)
     for p in pages:
@@ -441,7 +481,7 @@ def generate_planogram_report(tool_context: ToolContext, period: str = "", compa
                                       record={"source": "file" if entry else "bigquery_planogram", "periode": pa["label"],
                                               "pembanding": pb["label"] if pb else None})
     note = "" if ds["has_b"] or not pb else f" Data pembanding {pb['label']} tidak ditemukan, jadi kolom perubahan berisi n/a."
-    return {"status": "ok", "report_title": title, **links, "message": f"Laporan planogram siap.{note}"}
+    return {"status": "ok", "report_title": title, **links, "message": f"Laporan planogram siap.{note}{mod_note}"}
 
 
 def preview_planogram_report(tool_context: ToolContext, output_format: str = "") -> dict[str, Any]:
@@ -551,8 +591,9 @@ def battlefield_dataset(tool_context: ToolContext, period: str = "", compare_per
 
 def generate_battlefield_report(tool_context: ToolContext, period: str = "", compare_period: str = "",
                                 output_format: str = "", title: str = "", retail_file_id: str = "",
-                                planogram_file_id: str = "", focus: str = "") -> dict[str, Any]:
-    """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Planogram × Price Competitiveness" (6 halaman).
+                                planogram_file_id: str = "", focus: str = "", modifikasi: str = "") -> dict[str, Any]:
+    """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Planogram × Price Competitiveness" (6 halaman;
+    bisa disesuaikan dengan catatan modifikasi user, mis. halaman PCO & MCO terpisah, TOV/harga per produk, heatmap).
 
     Menggabungkan survei harga RETAIL dan survei rak PLANOGRAM per KIMAP: battlefield kategori, head-to-head
     harga × ekonomi outlet × planogram (status Pemenang / Gap Eksekusi / Gap Ekonomi / Gap Harga / Double Jeopardy),
@@ -566,10 +607,15 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         retail_file_id: ID file survei retail unggahan (opsional; default BigQuery).
         planogram_file_id: ID file VM_PLANOGRAM unggahan (opsional; default BigQuery).
         focus: Penekanan tambahan dari user untuk narasi (opsional).
+        modifikasi: Catatan modifikasi user atas template, apa adanya (mis. "pisahkan halaman PCO dan MCO, tampilkan
+            TOV per produk, pakai bar chart & heatmap, untuk C-Level/Brand Manager/Sales Regional Manager"). Isi bila
+            user meminta perubahan isi/halaman/chart/audiens/detail; template akan DISESUAIKAN (bukan ditolak).
     """
     from .. import battlefield_report as br
     from .. import ptpl_design
     from ..config import live
+
+    t0 = time.monotonic()
 
     fmt = report_engine.normalize_format(output_format)
     if not fmt:
@@ -578,6 +624,13 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
     ds, err = battlefield_dataset(tool_context, period, compare_period, retail_file_id, planogram_file_id)
     if not ds:
         return {"status": "error", "message": err}
+    mod_note = ""
+    if modifikasi.strip():
+        got = template_mod.render(tool_context, "battlefield", ds, " ".join(x for x in (modifikasi.strip(), focus.strip()) if x),
+                                  output_format, fmt, title.strip(), t0)
+        if got:
+            return got
+        mod_note = template_mod.FALLBACK_NOTE
     pages = br.build_pages(ds, br.generate_narrative(ds, live("company_name"), focus))
     periode = f"{ds['period']['b']} vs {ds['period']['a']}" if ds["has_b"] else ds["period"]["a"]
     title = title.strip() or f"Competitive Battlefield: Planogram × Price Competitiveness {periode}"
@@ -586,7 +639,7 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
                                       report_engine.FORMATS[fmt][1],
                                       record={"source": "retail_planogram", "periode": ds["period"]})
     return {"status": "ok", "report_title": title, **links, "jumlah_status": ds.get("status_counts"),
-            "message": "Laporan gabungan Retail × Planogram siap."}
+            "message": "Laporan gabungan Retail × Planogram siap." + mod_note}
 
 
 def preview_battlefield_report(tool_context: ToolContext, output_format: str = "") -> dict[str, Any]:

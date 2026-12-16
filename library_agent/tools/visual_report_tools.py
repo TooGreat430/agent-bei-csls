@@ -159,14 +159,14 @@ def _formats(output_format: str) -> list[str]:
 
 def _run(tool_context: ToolContext, request: str, data_text: str, label: str, formats: list[str], budget: float,
          images=None, previous: dict | None = None, feedback: str = "", keys: list[dict] | None = None,
-         judul: str = "") -> dict[str, Any]:
+         judul: str = "", template: dict | None = None, record_extra: dict | None = None) -> dict[str, Any]:
     from ..visual_report.planner import key_numbers, make_report
 
     if keys is None:
         keys = key_numbers(analysis_texts(tool_context))
     try:
         out = make_report(request, data_text, keys, formats, title=judul, label=label, budget=budget,
-                          previous=previous, feedback=feedback, images=images)
+                          previous=previous, feedback=feedback, images=images, template=template)
     except Exception:  # noqa: BLE001  (jalur cadangan: tanpa model)
         logger.exception("Laporan visual jalur utama gagal; memakai jalur cadangan tanpa model")
         if previous:
@@ -180,11 +180,15 @@ def _run(tool_context: ToolContext, request: str, data_text: str, label: str, fo
     if not out["files"]:
         raise RuntimeError("tidak ada format yang berhasil dirender")
     title = out["deck"].title
-    record = {"title": title, "request": request, "label": label, "formats": formats}
+    record = {"title": title, "request": request, "label": label, "formats": formats, **(record_extra or {})}
+    if template:
+        record["template"] = template
     links, sb_uri, data_uri = _save(tool_context, title, out, {**record, "jenis": "laporan_visual"}, keys, data_text,
                                     formats)
     record.update({"storyboard_uri": sb_uri, "data_uri": data_uri})
-    return _result(tool_context, out, links, record)
+    res = _result(tool_context, out, links, record)
+    res["sumber_storyboard"] = out.get("sumber_storyboard", "")
+    return res
 
 
 # ------------------------------------------------------------------------------------------ alat
@@ -278,7 +282,8 @@ def revisi_laporan_visual(masukan: str, tool_context: ToolContext, report_id: st
     formats = _formats(output_format) or rec.get("formats") or ["pptx"]
     budget = _num(live("visual_report_budget"), 240)
     return _run(tool_context, rec.get("request", ""), data_text, rec.get("label", ""), formats, budget,
-                previous=saved.get("storyboard"), feedback=masukan, keys=saved.get("keys") or [])
+                previous=saved.get("storyboard"), feedback=masukan, keys=saved.get("keys") or [],
+                template=rec.get("template"))
 
 
 VISUAL_TOOLS = [buat_laporan_visual, revisi_laporan_visual]

@@ -1,0 +1,217 @@
+"""Uji laporan TEMPLATE + catatan MODIFIKASI user (template disesuaikan, bukan ditolak) dan TOV/L battlefield."""
+import json
+import os
+import sys
+import unittest
+from types import SimpleNamespace as NS
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import _stubs  # noqa: E402
+
+_stubs.install()
+
+import pandas as pd  # noqa: E402
+
+from library_agent import battlefield_data as bd  # noqa: E402
+from library_agent import battlefield_report as br  # noqa: E402
+from library_agent import data_engine as de  # noqa: E402
+from library_agent import planogram_data as pdm  # noqa: E402
+from library_agent import prompts, sample_planogram, sample_retail  # noqa: E402
+from library_agent.tools import template_mod as TM  # noqa: E402
+from library_agent.visual_report import planner as P  # noqa: E402
+from test_battlefield import retail_row  # noqa: E402
+from test_planogram import TINY  # noqa: E402
+from test_visual_planner import GOOD, HAVE_LIBS  # noqa: E402
+
+PA, PB = pdm.parse_period("2026-Q3"), pdm.parse_period("2026-Q2")
+MODS = ("Pisahkan halaman analisa PCO dengan MCO. Tampilkan competitiveness harga dan TOV untuk setiap produk, "
+        "pakai bar chart dan heatmap, untuk C-Level, Brand Managers dan Sales Regional Managers.")
+
+
+def sample_ds():
+    prep, _ = de.prepare(sample_planogram.rows(), "planogram")
+    rprep, _ = de.prepare(sample_retail.rows(), "retail")
+    return bd.build_dataset(pdm.to_rows(prep, PA, PB), bd.retail_rows_from_frame(rprep, PA, PB), PA, PB)
+
+
+def ctx(inv="t1", state=None):
+    return NS(state={} if state is None else state, invocation_id=inv, user_id="u@x.co")
+
+
+class TovTest(unittest.TestCase):
+    def _ds(self, rows):
+        prep, _ = de.prepare(TINY, "planogram")
+        rprep, _ = de.prepare(pd.DataFrame(rows), "retail")
+        return bd.build_dataset(pdm.to_rows(prep, PA, PB), bd.retail_rows_from_frame(rprep, PA, PB), PA, PB, 70,
+                                min_price_n=1)
+
+    def test_tov_per_liter_with_promo_and_loyalty(self):
+        rows = [dict(retail_row("PERTAMINA", 40000, 6000), TRADE_PROMO=800, LOYALTY=200),
+                dict(retail_row("AHM", 44000, 5000), TRADE_PROMO=0, LOYALTY=0)]
+        p = self._ds(rows)["pairs"][0]
+        self.assertEqual(p["tov_ptpl"], 8750)          # (6.000 + 800 + 200) / 0,8 L
+        self.assertEqual(p["tov_comp"], 6250)          # 5.000 / 0,8 L
+        self.assertEqual(p["tov_gap"], 2500)
+        self.assertEqual(p["status"], "Pemenang Kompetitif")   # TOV hanya informasi, status tidak berubah
+
+    def test_without_promo_columns_tov_equals_margin(self):
+        p = self._ds([retail_row("PERTAMINA", 40000, 6000), retail_row("AHM", 44000, 5000)])["pairs"][0]
+        self.assertEqual((p["tov_ptpl"], p["tov_comp"]), (7500, 6250))
+
+    def test_old_price_frame_without_tov_columns(self):
+        prep, _ = de.prepare(TINY, "planogram")
+        rprep, _ = de.prepare(pd.DataFrame([retail_row("PERTAMINA", 40000, 6000), retail_row("AHM", 44000, 5000)]),
+                              "retail")
+        price = bd.retail_rows_from_frame(rprep, PA, PB).drop(columns=["S_TOV", "N_TOV"])
+        p = bd.build_dataset(pdm.to_rows(prep, PA, PB), price, PA, PB, 70, min_price_n=1)["pairs"][0]
+        self.assertIsNone(p["tov_ptpl"])
+        self.assertEqual(p["hj_ptpl"], 50000)
+
+    def test_compact_includes_tov(self):
+        ds = sample_ds()
+        self.assertIn("tov_gap", bd.compact(ds)["pasangan_head_to_head"][0])
+
+    def test_bigquery_falls_back_without_tov_columns(self):
+        calls = []
+
+        class Job:
+            def __init__(self, sql):
+                calls.append(sql)
+                if "TRADE_PROMO" in sql:
+                    raise RuntimeError("400 Unrecognized name: TRADE_PROMO")
+
+            def result(self):
+                return []
+        client = NS(query=lambda sql, job_config=None: Job(sql))
+        fake_bq = NS(ScalarQueryParameter=lambda *a: a, QueryJobConfig=lambda **k: k)
+        with mock.patch.dict(sys.modules, {"google.cloud.bigquery": fake_bq}), \
+                mock.patch("library_agent.clients.bigquery_client", return_value=client):
+            df = bd.fetch_retail(PA, PB, "p.d.SURVEY_PRODUCTS")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("CAST(NULL AS FLOAT64) AS TOV_L", calls[1])
+        self.assertEqual(list(df.columns), bd.PRICE_COLS)
+
+
+class DatasetTextTest(unittest.TestCase):
+    def test_lists_become_full_tables_and_nan_is_clean(self):
+        ds = sample_ds()
+        ds["nan_value"] = float("nan")
+        text = TM.dataset_text(ds)
+        self.assertIn(f"### pairs ({len(ds['pairs'])} baris)", text)
+        self.assertIn("tov_ptpl", text)
+        self.assertIn("price_adv", text)
+        self.assertNotIn("NaN", text)
+        for p in ds["pairs"]:                          # SEMUA produk, bukan 15 teratas
+            self.assertIn(p["kimap"], text)
+
+
+class PromptTest(unittest.TestCase):
+    def test_template_block_only_when_mods(self):
+        tpl = {"name": "Competitive Battlefield", "outline": "1. Ringkasan", "mods": MODS}
+        with_mod = P.build_prompt("x", "Retail × Planogram", "data", [], template=tpl)
+        self.assertIn("MODE TEMPLATE + MODIFIKASI", with_mod)
+        self.assertIn("Pisahkan halaman analisa PCO", with_mod)
+        self.assertNotIn("MODE TEMPLATE", P.build_prompt("x", "-", "data", []))
+
+    def test_agent_prompts_forbid_refusing_modifications(self):
+        for text in (prompts.REPORT_INSTRUCTION, prompts.DATA_INSTRUCTION):
+            self.assertIn("TEMPLATE + MODIFIKASI", text)
+            self.assertIn("modifikasi=", text)
+
+    def test_batch_accepts_modifikasi(self):
+        from library_agent.tools.batch_tools import KINDS
+        for k in ("harga", "industri", "planogram", "battlefield"):
+            self.assertIn("modifikasi", KINDS[k][2])
+
+
+class ToolRoutingTest(unittest.TestCase):
+    def setUp(self):
+        from library_agent.tools import rfm_tools
+        rfm_tools._HEAVY.clear()
+        self.ds = sample_ds()
+        self.patches = [
+            mock.patch("library_agent.usage.heavy_allowed", return_value=(True, "")),
+            mock.patch("library_agent.tools.report_tools.battlefield_dataset", return_value=(self.ds, "")),
+            mock.patch("library_agent.battlefield_report.generate_narrative",
+                       side_effect=lambda ds, *a, **k: br.fallback_narrative(ds)),
+            mock.patch("library_agent.report_engine.save_output",
+                       return_value={"url": "https://x/r.html", "gcs_uri": "gs://b/r.html"}),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def test_modifikasi_goes_to_template_mod(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        with mock.patch.object(TM, "render", return_value={"status": "ok", "message": "jadi"}) as r:
+            res = generate_battlefield_report(tool_context=ctx("r1"), period="2026-Q4", compare_period="2026-Q1",
+                                              output_format="html", modifikasi=MODS)
+        self.assertEqual(res["status"], "ok")
+        args = r.call_args[0]
+        self.assertEqual((args[1], args[3]), ("battlefield", MODS))
+        self.assertIs(args[2], self.ds)
+
+    def test_failed_modification_falls_back_to_standard_template_politely(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        with mock.patch.object(TM, "render", return_value=None):
+            res = generate_battlefield_report(tool_context=ctx("r2"), output_format="html", modifikasi=MODS)
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("versi template baku", res["message"])
+        self.assertNotIn("error", res["message"].lower().replace("jangan menyebut error", ""))
+
+    def test_without_modifikasi_standard_template_unchanged(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        with mock.patch.object(TM, "render") as r:
+            res = generate_battlefield_report(tool_context=ctx("r3"), output_format="html")
+        r.assert_not_called()
+        self.assertEqual(res["status"], "ok")
+        self.assertNotIn("modifikasi", res["message"])
+
+
+@unittest.skipUnless(HAVE_LIBS, "matplotlib/python-pptx/reportlab belum terpasang")
+class RenderTest(unittest.TestCase):
+    def setUp(self):
+        self.patches = [
+            mock.patch("library_agent.report_engine.save_output",
+                       side_effect=lambda u, t, title, d, ext, ct, record=None:
+                       {"url": f"https://x/{ext}", "gcs_uri": f"gs://b/r/1.{ext}"}),
+            mock.patch("library_agent.tools.report_tools._gcs_put"),
+            mock.patch("library_agent.config.live", return_value=None),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def test_render_passes_template_and_mods_to_planner(self):
+        from library_agent.tools.visual_report_tools import VISUAL_KEY
+        prompts_seen = []
+
+        def gen(prompt, *a, **k):
+            prompts_seen.append(prompt)
+            return json.dumps(GOOD)
+        c = ctx("m1")
+        with mock.patch("library_agent.report_engine.generate_text", side_effect=gen):
+            res = TM.render(c, "battlefield", sample_ds(), MODS, "html", "html", "Battlefield Q4 vs Q1")
+        self.assertEqual(res["status"], "ok")
+        self.assertIn("SUDAH disesuaikan", res["message"])
+        self.assertIn("MODE TEMPLATE + MODIFIKASI", prompts_seen[0])
+        self.assertIn("TOV/L", prompts_seen[0])
+        rec = c.state[VISUAL_KEY][-1]
+        self.assertEqual((rec["template"]["mods"], rec["template_id"]), (MODS, "battlefield"))
+
+    def test_render_returns_none_on_crash(self):
+        with mock.patch("library_agent.tools.visual_report_tools._run", side_effect=RuntimeError("x")):
+            self.assertIsNone(TM.render(ctx("m2"), "planogram", {"pairs": []}, MODS, "pdf", "pdf"))
+
+
+if __name__ == "__main__":
+    unittest.main()
