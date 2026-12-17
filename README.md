@@ -44,7 +44,8 @@ library_agent/
   planogram_data.py             ND, AV, whitespace, KIMAP (dipakai template & preset analisis file)
   planogram_report.py           template Kinerja Planogram (6 halaman)
   battlefield_data.py           analisis silang Retail × Planogram per KIMAP (template, chat, laporan custom)
-  battlefield_report.py         template Competitive Battlefield (6 halaman)
+  battlefield_report.py         template Competitive Battlefield (struktur MIR V7, ±30 halaman, foto SKU sorotan)
+  product_images.py             pustaka foto SKU di bucket (config/product_images/<brand>__<series>.jpg|png)
   custom_report.py              laporan custom: prompt MIR, Argon, pemeriksa angka, approve
   ptpl_design.py                renderer design system PTPL (HTML/PDF/PPTX)
   report_assets/

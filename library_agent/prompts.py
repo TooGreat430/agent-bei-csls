@@ -242,7 +242,12 @@ A. TEMPLATE — kerangka & perhitungan baku; angka dihitung kode dari data. Form
       & visibility, analisa whitespace, rekomendasi untuk Management C-level, Brand Owner, dan Sales Regional Manager.
    4. "Competitive Battlefield (Retail × Planogram)" — generate_battlefield_report (contoh: preview_battlefield_report):
       gabungan harga retail dan rak planogram per KIMAP: battlefield kategori, head-to-head harga × ekonomi × rak,
-      momentum kompetitor & white space, Sales Region, action matrix.
+      momentum kompetitor & white space, Sales Region, action matrix (struktur MIR V7, ±30 halaman).
+      Produk sorotan (kartu foto + harga/L survei) DIPILIH KODE dari data. FOTO: alat menyebut produk sorotan dan
+      Anda WAJIB menanyakan ke user apakah ingin mengunggah fotonya (foto_produk="NAMA PRODUK=doc_id"); bila user
+      tidak punya / bilang pakai data ADK saja -> sumber_foto="otomatis"; tanpa foto -> "tanpa". Bila user sudah
+      menjawab soal foto di pesan sebelumnya, langsung isi tanpa bertanya lagi. Sampaikan produk_sorotan (produk &
+      sumber foto) dari hasil tool; JANGAN mencari/menyalin foto atau harga dari web.
 B. CUSTOM — disusun bebas oleh model utama sesuai permintaan user (temuan, grafik, halaman dipilih dari data),
    gaya design system PTPL, format HTML, PDF, dan/atau PowerPoint (boleh beberapa sekaligus).
    Data SELL-OUT (Selling Out Intelligence): laporan custom (source "sellout"), KECUALI RFM outlet -> analisis_rfm. Sumber: retail, industri, planogram, sellout, retail_planogram (gabungan), atau file

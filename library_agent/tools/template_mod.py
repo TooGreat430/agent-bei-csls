@@ -20,17 +20,19 @@ MAX_TEXT = 100_000
 
 TEMPLATES: dict[str, dict[str, str]] = {
     "battlefield": {
-        "name": "Competitive Battlefield: Planogram × Price Competitiveness (Retail × Planogram)",
+        "name": "Competitive Battlefield: Review on Planogram & Price Competitiveness (Retail × Planogram)",
         "label": "Retail × Planogram (survei harga retail + survei rak VM_PLANOGRAM)",
         "outline": """\
-1. Ringkasan eksekutif: jumlah status head-to-head per segmen (MCO / PCO / COMMERCIAL), temuan utama, cara membaca.
-2. Battlefield kategori (Segmen × Usage × Viskositas): exposure outlet semua merek vs outlet PTPL, leader, white space.
-3. Head-to-head per KIMAP (PTPL vs kompetitor dengan carry terbesar): harga jual/L & keunggulan harga %, ekonomi
-   outlet (margin/L & gap margin), TOV/L (margin + trade promo + loyalty per liter; PTPL, kompetitor, gap),
-   planogram (outlet, rasio carry %, AV, gap AV) -> status.
-4. Momentum kompetitor (TRUE THREAT / DISTRIBUTION THREAT / CONVERSION WINDOW) dan white space.
-5. Sales Region: KIMAP double weakness per SR dan prioritas per SR.
-6. Action matrix: aksi per jenis gap -> pemilik (Management/C-Level, Brand Owner/Brand Manager, Sales Region).
+Struktur baku (laporan MIR V7), 3 bagian per audiens:
+01 MANAGEMENT C-LEVEL: produk fokus per segmen (MCO / PCO / COMMERCIAL); head-to-head per KIMAP (harga jual/L &
+   keunggulan harga %, ekonomi outlet margin/L, TOV/L gap, rak) -> status; pergeseran antar periode & white space;
+   indeks prioritas kategori P1–P4 (prioritas_kategori: exposure, risiko harga, ekonomi, planogram); matriks portofolio.
+02 BRAND OWNER & MARKETING: battlefield nasional (Segmen × Usage × Viskositas: exposure, leader, white space);
+   arsitektur harga per liter; white space + produk sorotan (leader kompetitor, foto SKU + harga/L survei); per segmen:
+   head-to-head, second tier (merek di luar 5 besar), matriks; momentum kompetitor (TRUE THREAT / DISTRIBUTION THREAT /
+   CONVERSION WINDOW).
+03 SALES REGIONS: KIMAP double weakness & ancaman per SR, prioritas per SR, action matrix -> pemilik
+   (Management/C-Level, Brand Owner/Brand Manager, Sales Region), validation trail.
 DEFINISI: price_adv (keunggulan harga %) = (HJ/L kompetitor − HJ/L PTPL)/HJ/L kompetitor × 100, POSITIF = PTPL lebih
 murah. eco_gap = margin/L PTPL − kompetitor (≥0 baik). tov_gap = TOV/L PTPL − kompetitor (≥0 baik). ratio = carry
 PTPL/kompetitor %; planogram ✓ bila ratio ≥ ambang DAN gap AV ≥ 0. Status: Pemenang Kompetitif, Gap Eksekusi (harga ✓

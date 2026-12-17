@@ -591,13 +591,16 @@ def battlefield_dataset(tool_context: ToolContext, period: str = "", compare_per
 
 def generate_battlefield_report(tool_context: ToolContext, period: str = "", compare_period: str = "",
                                 output_format: str = "", title: str = "", retail_file_id: str = "",
-                                planogram_file_id: str = "", focus: str = "", modifikasi: str = "") -> dict[str, Any]:
-    """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Planogram × Price Competitiveness" (6 halaman;
-    bisa disesuaikan dengan catatan modifikasi user, mis. halaman PCO & MCO terpisah, TOV/harga per produk, heatmap).
+                                planogram_file_id: str = "", focus: str = "", modifikasi: str = "",
+                                foto_produk: str = "", sumber_foto: str = "") -> dict[str, Any]:
+    """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Review on Planogram & Price Competitiveness" (struktur MIR
+    V7 ±30 halaman; bisa disesuaikan dengan catatan modifikasi user, mis. halaman tertentu saja, TOV per produk, heatmap).
 
-    Menggabungkan survei harga RETAIL dan survei rak PLANOGRAM per KIMAP: battlefield kategori, head-to-head
-    harga × ekonomi outlet × planogram (status Pemenang / Gap Eksekusi / Gap Ekonomi / Gap Harga / Double Jeopardy),
-    momentum kompetitor, white space, Sales Region, dan action matrix untuk Management, Brand Owner, Sales Region.
+    Menggabungkan survei harga RETAIL dan survei rak PLANOGRAM per KIMAP. Isi: cover & kerangka; 01 Management
+    C-Level (produk fokus, H2H, pergeseran & white space, indeks prioritas P1–P4, matriks portofolio); 02 Brand Owner
+    (battlefield nasional, arsitektur harga, white space + foto & harga SKU yang di-highlight, per segmen MCO/PCO/
+    COMMERCIAL: H2H, second tier, matriks; momentum kompetitor); 03 Sales Region (SR1–SR7, prioritas per SR, action
+    matrix, validation trail). Status: Pemenang / Gap Eksekusi / Gap Ekonomi / Gap Harga / Double Jeopardy.
 
     Args:
         period: Kuartal utama, mis. "2026-Q3". Kosongkan untuk default.
@@ -610,6 +613,12 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         modifikasi: Catatan modifikasi user atas template, apa adanya (mis. "pisahkan halaman PCO dan MCO, tampilkan
             TOV per produk, pakai bar chart & heatmap, untuk C-Level/Brand Manager/Sales Regional Manager"). Isi bila
             user meminta perubahan isi/halaman/chart/audiens/detail; template akan DISESUAIKAN (bukan ditolak).
+        foto_produk: Foto produk sorotan yang DIUNGGAH user di chat: "NAMA PRODUK=doc_id" dipisah ";" (mis.
+            "SHELL Rimula R4 Plus=d3; Castrol GTX=d4"; doc_id dari list_documents, jenis Gambar). Produk sorotan
+            yang tidak diberi foto dilengkapi otomatis dari data.
+        sumber_foto: Kosongkan pada panggilan pertama: alat akan mengembalikan daftar produk sorotan dan Anda WAJIB
+            menanyakan ke user apakah ingin mengunggah fotonya. Isi "otomatis" bila user tidak punya foto / meminta
+            memakai data yang ada ("pakai dari ADK/data saja"); "tanpa" bila user ingin laporan tanpa foto.
     """
     from .. import battlefield_report as br
     from .. import ptpl_design
@@ -631,15 +640,89 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         if got:
             return got
         mod_note = template_mod.FALLBACK_NOTE
-    pages = br.build_pages(ds, br.generate_narrative(ds, live("company_name"), focus))
+    narr = br.generate_narrative(ds, live("company_name"), focus)
     periode = f"{ds['period']['b']} vs {ds['period']['a']}" if ds["has_b"] else ds["period"]["a"]
-    title = title.strip() or f"Competitive Battlefield: Planogram × Price Competitiveness {periode}"
-    data = getattr(ptpl_design, PLANOGRAM_RENDER[fmt])(pages, title)
+    title = title.strip() or f"Competitive Battlefield: Review on Planogram & Price Competitiveness {periode}"
+    mode = _photo_mode(sumber_foto, foto_produk) or ("otomatis" if mod_note else "")  # jalur cadangan: jangan bertanya lagi
+    if not mode:
+        return _ask_photos(ds, fmt)
+    uploads, foto_note = _chat_product_photos(tool_context, ds, foto_produk)
+    images, foto_info = br.load_images(ds, uploads, auto=mode != "tanpa")
+    try:
+        data = getattr(ptpl_design, PLANOGRAM_RENDER[fmt])(br.build_pages(ds, narr, images=images), title)
+    except Exception:  # noqa: BLE001 - foto rusak/format aneh → render ulang tanpa foto (placeholder)
+        logger.exception("battlefield: render dengan foto gagal, ulang tanpa foto")
+        data = getattr(ptpl_design, PLANOGRAM_RENDER[fmt])(br.build_pages(ds, narr), title)
     links = report_engine.save_output(get_user_id(tool_context), BATTLEFIELD_ID, title, data, fmt,
                                       report_engine.FORMATS[fmt][1],
                                       record={"source": "retail_planogram", "periode": ds["period"]})
     return {"status": "ok", "report_title": title, **links, "jumlah_status": ds.get("status_counts"),
-            "message": "Laporan gabungan Retail × Planogram siap." + mod_note}
+            "produk_sorotan": foto_info,
+            "message": "Laporan gabungan Retail × Planogram siap." + mod_note + foto_note}
+
+
+PHOTO_AUTO = {"otomatis", "auto", "adk", "data", "tidak", "tidak_ada", "sistem", "ya_otomatis"}
+PHOTO_NONE = {"tanpa", "tanpa_foto", "kosong", "none"}
+
+
+def _photo_mode(sumber_foto: str, foto_produk: str) -> str:
+    """'' (belum ditanyakan ke user) / 'unggahan' / 'otomatis' / 'tanpa'."""
+    s = sumber_foto.strip().lower().replace(" ", "_")
+    if foto_produk.strip():
+        return "unggahan"
+    if s in PHOTO_NONE:
+        return "tanpa"
+    if s in PHOTO_AUTO or s.startswith(("otomatis", "pakai", "gunakan")):
+        return "otomatis"
+    return ""
+
+
+def _ask_photos(ds: dict, fmt: str) -> dict[str, Any]:
+    """Klarifikasi ke user: foto produk sorotan diunggah user, atau dicari otomatis dari data."""
+    from .. import battlefield_report as br
+
+    prods = [f"{h['brand']} {h['series']} ({h['label']}, {h['kind']})" for h in br.highlight_products(ds)]
+    if not prods:  # tidak ada kartu foto -> tidak perlu bertanya
+        return {"status": "needs_input", "produk_sorotan": [], "output_format": fmt,
+                "message": "Tidak ada produk sorotan; panggil lagi alat ini dengan sumber_foto=\"otomatis\"."}
+    return {"status": "needs_input", "produk_sorotan": prods, "output_format": fmt,
+            "message": ("SEBELUM membuat laporan, tanyakan ke user dengan bahasa sederhana: laporan akan menyorot "
+                        "produk berikut (sebutkan produk_sorotan). Apakah user ingin mengunggah foto produk tersebut? "
+                        "Jika ya: minta user mengunggah fotonya (sebutkan foto untuk produk mana), lalu panggil lagi "
+                        "dengan parameter yang sama + foto_produk=\"NAMA PRODUK=doc_id\". Jika user tidak punya foto "
+                        "atau meminta memakai data yang ada: panggil lagi dengan sumber_foto=\"otomatis\". Jika user "
+                        "ingin tanpa foto: sumber_foto=\"tanpa\". Harga di kartu selalu dari survei.")}
+
+
+def _chat_product_photos(tool_context: ToolContext, ds: dict, foto_produk: str) -> tuple[dict[str, bytes], str]:
+    """Foto unggahan user -> {key produk sorotan: bytes}; juga disimpan ke pustaka (best effort). Tidak pernah gagal."""
+    if not foto_produk.strip():
+        return {}, ""
+    from .. import battlefield_report as br
+    from .. import product_images as pi
+    from .. import vision
+
+    out, skipped = {}, []
+    try:
+        items = br.highlight_products(ds)
+        for name, doc_id in pi.parse_assignments(foto_produk):
+            h = pi.match(name, items)
+            got = vision.payloads(vision.images_for(tool_context.state, [doc_id]))
+            if not h or not got:
+                skipped.append(name)
+                continue
+            out[pi.key(h["brand"], h["series"])] = got[0][1]
+            try:
+                pi.save(h["brand"], h["series"], got[0][1])
+            except Exception:  # noqa: BLE001 - tetap dipakai di laporan ini walau gagal disimpan
+                logger.warning("Foto unggahan %s gagal disimpan ke pustaka", name, exc_info=True)
+    except Exception:  # noqa: BLE001
+        logger.warning("Foto unggahan user gagal diproses", exc_info=True)
+    note = ""
+    if skipped:
+        note = (" Foto untuk " + ", ".join(skipped) + " tidak dipakai karena produk tersebut bukan produk sorotan "
+                "laporan ini atau gambarnya tidak terbaca (lihat produk_sorotan).")
+    return out, note
 
 
 def preview_battlefield_report(tool_context: ToolContext, output_format: str = "") -> dict[str, Any]:

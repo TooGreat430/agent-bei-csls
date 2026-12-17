@@ -355,12 +355,218 @@ def build_dataset(plan_rows: pd.DataFrame, price_rows: pd.DataFrame, period_a: d
             ms = _momentum(A[A["SR"] == sr], B[B["SR"] == sr], 10)
             ups = sorted([m for m in ms if m["delta"] > 0], key=lambda m: -m["delta"])
             top_threat = ups[0] if ups else None
-        regions.append({"sr": sr, "double_weakness": dw, "dw_total": sum(dw.values()), "top_threat": top_threat})
+            top_threats = ups[:2]
+        else:
+            top_threats = []
+        regions.append({"sr": sr, "double_weakness": dw, "dw_total": sum(dw.values()), "top_threat": top_threat,
+                        "top_threats": top_threats})
     ds["regions"] = regions
+
+    # --- tambahan struktur laporan V7 (semua dihitung kode) ---
+    ds["cat_leaders"] = _category_leaders(A, B, PA, cats, has_b, min_price_n)
+    ds["priorities"] = priorities(cats, pairs, ratio_line)
+    ds["second_tier"] = _second_tier(A, B, PA, pairs, has_b, min_price_n)
+    ds["regional_priorities"] = _regional_priorities(ka, ratio_line)
     ds["national"] = {"pairs": len(pairs), "with_price": sum(1 for p in pairs if p["price_ok"] is not None),
                       "outlets": int(A["OUTLET_ID"].nunique()), "white_space": len(ds["white_space"]),
                       "categories": len(cats)}
     return ds
+
+
+# ==========================================================================
+# Tambahan struktur laporan V7
+# ==========================================================================
+def _price_cat(P: pd.DataFrame, seg: str, usage: str, visc: str, brand: str, min_n: int) -> dict:
+    """Harga/L survei satu brand di satu kategori (Segmen × Usage × Viskositas); {} bila sampel kurang."""
+    if P is None or P.empty:
+        return {}
+    k = P[(P["SEGMENT"] == seg) & (P["VISCOSITY"] == visc) & (P["BRAND"] == brand)]
+    ku = k[k["USAGE"] == usage]
+    if not ku.empty:
+        k = ku
+    hj, n = _mean(k, "HJ")
+    if not hj or n < min_n:
+        return {}
+    hto, _ = _mean(k, "HTO")
+    marg, _ = _mean(k, "MARG")
+    tov, _ = _mean(k, "TOV")
+    return {"hj": hj, "hto": hto, "marg": marg, "tov": tov, "n": n}
+
+
+def _category_leaders(A: pd.DataFrame, B: pd.DataFrame, PA: pd.DataFrame, cats: list[dict], has_b: bool,
+                      min_n: int) -> list[dict]:
+    """Per kategori: exposure kompetitor + 2 series kompetitor dengan carry terbesar + harga/L survei leader."""
+    out = []
+    for c in cats:
+        if c["small"]:
+            continue
+        g = A[(A["SEGMENT"] == c["segmen"]) & (A["USAGE"] == c["usage"]) & (A["VISCOSITY"].astype(str) == c["viscosity"])]
+        q = g[~g["IS_PTPL"]]
+        if q.empty:
+            continue
+        sc = q.groupby(["BRAND", "SERIES"])["OUTLET_ID"].nunique().sort_values(ascending=False)
+        (b1, s1), carry1 = sc.index[0], int(sc.iloc[0])
+        top = q[(q["BRAND"] == b1) & (q["SERIES"] == s1)]
+        d_pct = None
+        if has_b:
+            gb = B[(B["SEGMENT"] == c["segmen"]) & (B["USAGE"] == c["usage"]) & (B["VISCOSITY"].astype(str) == c["viscosity"])
+                   & (B["BRAND"] == b1) & (B["SERIES"] == s1)]
+            nb = int(gb["OUTLET_ID"].nunique()) if not gb.empty else 0
+            d_pct = _r((carry1 - nb) / nb * 100) if nb else None
+        second = None
+        if len(sc) > 1:
+            (b2, s2), carry2 = sc.index[1], int(sc.iloc[1])
+            second = {"brand": b2, "series": str(s2).title(), "carry": carry2}
+        out.append({"label": c["label"], "segmen": c["segmen"], "usage": c["usage"], "viscosity": c["viscosity"],
+                    "white_space": c["white_space"], "comp_exposure": int(q["OUTLET_ID"].nunique()),
+                    "brand": b1, "series": str(s1).title(), "carry": carry1, "av": _r(top["AV"].mean(), 2),
+                    "delta_pct": d_pct, "second": second,
+                    "price": _price_cat(PA, c["segmen"], c["usage"], c["viscosity"], b1, min_n)})
+    return out
+
+
+def _band(v: float | None) -> str:
+    if v is None:
+        return "—"
+    return "P1" if v >= 75 else "P2" if v >= 55 else "P3" if v >= 35 else "P4"
+
+
+def _norm(vals: list[float | None]) -> list[float | None]:
+    top = max([v for v in vals if v is not None] or [0])
+    return [None if v is None else (_r(v / top * 100, 0) if top > 0 else 0.0) for v in vals]
+
+
+READING = {
+    "price": "Tinjau koridor harga jual customer pada KIMAP head-to-head",
+    "eco": "Perbaiki margin/program outlet sebelum mendorong penempatan",
+    "plan": "Perbaiki coverage dan kualitas rak (distribusi + AV)",
+    "imp": "Pertahankan basis exposure PTPL; pantau eksekusi",
+}
+
+
+def priorities(cats: list[dict], pairs: list[dict], ratio_line: float) -> list[dict]:
+    """Indeks prioritas per kategori existing dari 4 dimensi yang tersedia di data survei:
+    bobot exposure PTPL, risiko harga, risiko ekonomi outlet, risiko planogram (semua relatif, 0–100)."""
+    rows = []
+    for c in cats:
+        if c["white_space"] or c["small"]:
+            continue
+        ps = [p for p in pairs if p["segmen"] == c["segmen"] and p["usage"] == c["usage"]
+              and str(p["viscosity"]) == c["viscosity"]]
+        if not ps:
+            continue
+
+        def wavg(fn):
+            got = [(p["out_ptpl"] or 0, fn(p)) for p in ps]
+            got = [(w, v) for w, v in got if v is not None]
+            tw = sum(w for w, _ in got)
+            return (sum(w * v for w, v in got) / tw) if tw else None
+
+        rows.append({"segmen": c["segmen"], "usage": c["usage"], "viscosity": c["viscosity"], "label": c["label"],
+                     "exposure": c["exposure"], "ptpl_carry": c["ptpl_carry"], "delta_pct": c["delta_pct"],
+                     "n_pairs": len(ps),
+                     "raw": {"imp": float(c["ptpl_carry"]),
+                             "price": wavg(lambda p: None if p["price_adv"] is None else max(0.0, -p["price_adv"])),
+                             "eco": wavg(lambda p: None if p["eco_gap"] is None else max(0.0, -p["eco_gap"])),
+                             "plan": wavg(lambda p: None if p["ratio"] is None or p["av_gap"] is None else
+                                          max(0.0, 1 - p["ratio"] / ratio_line) + max(0.0, -p["av_gap"]))}})
+    if not rows:
+        return []
+    for dim in ("imp", "price", "eco", "plan"):
+        for r, v in zip(rows, _norm([r["raw"][dim] for r in rows])):
+            r[f"idx_{dim}"] = v
+    for r in rows:
+        dims = [r[f"idx_{d}"] for d in ("imp", "price", "eco", "plan") if r[f"idx_{d}"] is not None]
+        r["coverage"] = len(dims)
+        r["raw_index"] = sum(dims) / len(dims) if dims else None
+        risks = [r[f"idx_{d}"] for d in ("price", "eco", "plan") if r[f"idx_{d}"] is not None]
+        r["position"] = _r(100 - sum(risks) / len(risks), 0) if risks else None
+    for r, v in zip(rows, _norm([r["raw_index"] for r in rows])):
+        r["priority"] = v
+        r["band"] = _band(v)
+    # daya tarik battlefield (proksi planogram): 50% ukuran exposure + 50% pertumbuhan exposure
+    expo = _norm([float(r["exposure"]) for r in rows])
+    ds_ = [r["delta_pct"] for r in rows]
+    known = [d for d in ds_ if d is not None]
+    lo, hi = (min(known), max(known)) if known else (0, 0)
+    for r, e, d in zip(rows, expo, ds_):
+        grow = None if d is None else (_r((d - lo) / (hi - lo) * 100, 0) if hi > lo else 50.0)
+        r["attractiveness"] = _r(e if grow is None else 0.5 * e + 0.5 * grow, 0)
+        risk = {d_: r[f"idx_{d_}"] or 0 for d_ in ("price", "eco", "plan")}
+        worst = max(risk, key=risk.get)
+        r["reading"] = READING[worst] if risk[worst] > 0 else READING["imp"]
+        del r["raw"], r["raw_index"]
+    rows.sort(key=lambda r: -(r["priority"] or 0))
+    return rows
+
+
+def _second_tier(A: pd.DataFrame, B: pd.DataFrame, PA: pd.DataFrame, pairs: list[dict], has_b: bool, min_n: int,
+                 first_n: int = 5, per_seg: int = 20) -> dict[str, list[dict]]:
+    """Brand di luar First Tier (5 brand kompetitor dengan carry terbesar per segmen) yang head-to-head dengan KIMAP PTPL."""
+    out: dict[str, list[dict]] = {}
+    q = A[~A["IS_PTPL"] & A["PAIR_KIMAP"].notna()]
+    names = {p["kimap"]: p["ptpl"] for p in pairs}
+    for seg in SEG_ORDER:
+        qs = q[q["SEGMENT"] == seg]
+        if qs.empty:
+            continue
+        first = list(qs.groupby("BRAND")["OUTLET_ID"].nunique().sort_values(ascending=False).index[:first_n])
+        rest = qs[~qs["BRAND"].isin(first)]
+        if rest.empty:
+            out[seg] = []
+            continue
+        ga = rest.groupby(["VISCOSITY", "BRAND", "SERIES", "PAIR_KIMAP"]).agg(out_a=("OUTLET_ID", "nunique"),
+                                                                              av_a=("AV", "mean")).reset_index()
+        rows = []
+        for r in ga.sort_values("out_a", ascending=False).head(per_seg).itertuples(index=False):
+            d_out = d_av = None
+            if has_b:
+                gb = B[~B["IS_PTPL"] & (B["BRAND"] == r.BRAND) & (B["SERIES"] == r.SERIES) & (B["PAIR_KIMAP"] == r.PAIR_KIMAP)]
+                if not gb.empty:
+                    nb = int(gb["OUTLET_ID"].nunique())
+                    d_out = _r((r.out_a - nb) / nb * 100) if nb else None
+                    d_av = _r(r.av_a - gb["AV"].mean(), 2)
+            pk = PA[(PA["KIMAP"] == r.PAIR_KIMAP) & (PA["BRAND"] == r.BRAND)] if not PA.empty else PA
+            hj, n = _mean(pk, "HJ") if not pk.empty else (None, 0)
+            hto, _ = _mean(pk, "HTO") if not pk.empty else (None, 0)
+            rows.append({"viscosity": str(r.VISCOSITY), "brand": r.BRAND, "series": str(r.SERIES).title(),
+                         "kimap": str(r.PAIR_KIMAP), "ptpl_h2h": names.get(str(r.PAIR_KIMAP)), "carry": int(r.out_a),
+                         "delta_pct": d_out, "av": _r(r.av_a, 2), "delta_av": d_av,
+                         "hj": hj if n >= min_n else None, "hto": hto if n >= min_n else None})
+        out[seg] = rows
+    return out
+
+
+def _regional_priorities(ka: pd.DataFrame, ratio_line: float, top_n: int = 3) -> list[dict]:
+    """Per SR: 3 KIMAP PTPL dengan selisih carry terbesar vs kompetitor terkuat + aksi (ATTACK/FIX/DEFEND)."""
+    out = []
+    for sr in SR_ORDER:
+        gs = ka[ka["SR"] == sr]
+        items = []
+        for kimap, gk in gs.groupby("PAIR_KIMAP"):
+            p, q = gk[gk["IS_PTPL"]], gk[~gk["IS_PTPL"]]
+            if p.empty or q.empty:
+                continue
+            top = q.groupby("BRAND")["OUTLET_ID"].nunique().sort_values(ascending=False)
+            hq = q[q["BRAND"] == top.index[0]]
+            cp, cl = int(p["OUTLET_ID"].nunique()), int(top.iloc[0])
+            av_gap = _r(p["AV"].mean() - hq["AV"].mean(), 2)
+            weak_d, weak_a = cp / max(cl, 1) * 100 < ratio_line, (av_gap or 0) < 0
+            action = ("ATTACK / CONVERT" if weak_d and weak_a else "FIX / BUILD" if weak_d or weak_a
+                      else "DEFEND / MONITOR")
+            items.append({"kimap": str(kimap), "segmen": str(gk["SEGMENT"].mode().iloc[0]),
+                          "label": _seg_label(gk["SEGMENT"].mode().iloc[0], gk["USAGE"].mode().iloc[0],
+                                              gk["VISCOSITY"].mode().iloc[0]),
+                          "ptpl": str(p["SERIES"].mode().iloc[0]).title(), "ptpl_carry": cp, "leader": top.index[0],
+                          "leader_carry": cl, "av_gap": av_gap, "action": action, "_gap": cl - cp})
+        order = {"ATTACK / CONVERT": 0, "FIX / BUILD": 1, "DEFEND / MONITOR": 2}
+        items.sort(key=lambda i: (order[i["action"]], -i["_gap"]))
+        for i, it in enumerate(items[:top_n], start=1):
+            it["rank"] = i
+            del it["_gap"]
+        if items:
+            out.append({"sr": sr, "items": items[:top_n]})
+    return out
 
 
 def dataset_numbers(ds: dict[str, Any]) -> list[float]:
@@ -380,7 +586,8 @@ def compact(ds: dict[str, Any], n_pairs: int = 15) -> dict[str, Any]:
             "kategori_teratas": ds.get("categories", [])[:12], "white_space": ds.get("white_space", [])[:8],
             "pasangan_head_to_head": [{k: p.get(k) for k in keep} for p in ds.get("pairs", [])[:n_pairs]],
             "ancaman_kompetitor": ds.get("threats", [])[:10], "conversion_window": ds.get("conversion", [])[:5],
-            "regional": ds.get("regions", []), "catatan_data": ds.get("notes", {})}
+            "regional": ds.get("regions", []), "prioritas_kategori": ds.get("priorities", [])[:12],
+            "catatan_data": ds.get("notes", {})}
 
 
 def _nan_safe(v):

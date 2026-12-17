@@ -18,6 +18,10 @@ Blok:
     {"type": "insights", "items": [{"tone": ig|ir|iw|ib, "label", "title", "body"}]}
     {"type": "cards", "items": [{"title", "body"}]}
     {"type": "note", "text": "..."}
+    {"type": "products", "items": [{"seg","title","image": bytes|None,"kpis": [[nilai, label], ...],"body","source"}]}
+        kartu produk sorotan (foto SKU dari pustaka bucket; tanpa foto -> kotak "Foto produk belum tersedia")
+Halaman khusus (tanpa header/blok): {"layout": "cover"|"divider"|"closing", "kicker", "title", "sub", "body",
+    "meta": [{"title","body"}], "foot"}
 """
 from __future__ import annotations
 
@@ -138,10 +142,61 @@ def _block_html(b: dict) -> str:
         return f'<p class="note">{_e(b.get("text"))}</p>'
     if t == "text":
         return f'<p class="txt">{_e(b.get("text"))}</p>'
+    if t == "products":
+        return _products_html(b.get("items") or [])
     return ""
 
 
+NO_PHOTO = "Foto produk belum tersedia"
+
+
+def _img_uri(data: bytes | None) -> str:
+    import base64
+
+    from .product_images import mime
+
+    return f"data:{mime(data)};base64,{base64.b64encode(data).decode()}" if data else ""
+
+
+def _products_html(items: list[dict]) -> str:
+    cards = []
+    for it in items:
+        uri = _img_uri(it.get("image"))
+        img = (f'<img src="{uri}" alt="{_e(it.get("title"))}" style="width:100%;height:92px;object-fit:contain;'
+               f'background:#fff;border:1px solid var(--border)">' if uri else
+               f'<div style="height:92px;border:1px dashed var(--border2);display:flex;align-items:center;'
+               f'justify-content:center;color:var(--gray2);font-size:7px;background:var(--bg2)">{NO_PHOTO}</div>')
+        kp = "".join(f'<div style="background:var(--bg3);padding:3px;text-align:center"><b style="display:block;'
+                     f'font-size:9.5px;color:var(--navy)">{_e(v)}</b><span style="font-size:6px;color:var(--gray)">'
+                     f'{_e(lbl)}</span></div>' for v, lbl in it.get("kpis") or [])
+        cards.append(f'<div class="card" style="display:flex;flex-direction:column;gap:3px">{img}'
+                     f'<div class="kpi-lbl">{_e(it.get("seg"))}</div><h4>{_e(it.get("title"))}</h4>'
+                     f'<div style="display:grid;grid-template-columns:repeat({max(len(it.get("kpis") or []), 1)},1fr);'
+                     f'gap:3px">{kp}</div><p style="font-size:7.2px">{_e(it.get("body"))}</p>'
+                     f'<p class="note">{_e(it.get("source"))}</p></div>')
+    return f'<div class="grid g{min(max(len(items), 2), 4)}">{"".join(cards)}</div>'
+
+
+def _special_html(p: dict) -> str:
+    lay = p.get("layout")
+    if lay == "cover":
+        meta = "".join(f'<div style="background:rgba(255,255,255,.08);border-top-color:#FDE68A"><b style="color:#fff">'
+                       f'{_e(m.get("title"))}</b><span style="color:#CBD5E1">{_e(m.get("body"))}</span></div>'
+                       for m in p.get("meta") or [])
+        return (f'<section class="page cover"><div class="logo">PERTAMINA<span>LUBRICANTS</span></div>'
+                f'<div class="kicker" style="color:#FDE68A;margin-top:14px">{_e(p.get("kicker"))}</div>'
+                f'<h1>{_e(p.get("title"))}</h1><div class="c-sub">{_e(p.get("sub"))}</div>'
+                f'<div class="toc" style="width:85%;margin-top:18px">{meta}</div>'
+                f'<div class="c-meta">{_e(p.get("foot"))}</div></section>')
+    style = ' style="align-items:center;text-align:center"' if lay == "closing" else ""
+    return (f'<section class="page divider"{style}><div class="kicker">{_e(p.get("kicker"))}</div>'
+            f'<h1>{_e(p.get("title"))}</h1><p>{_e(p.get("body") or p.get("sub"))}</p>'
+            f'<p style="margin-top:18px;font-size:8px">{_e(p.get("foot"))}</p></section>')
+
+
 def page_html(p: dict) -> str:
+    if p.get("layout"):
+        return _special_html(p)
     tag = f' <span class="tag gold">{_e(p["tag"])}</span>' if p.get("tag") else ""
     draft = f'<br><span class="draft">{DRAFT_LABEL}</span>' if p.get("draft", True) else ""
     head = (f'<div class="hdr"><div class="hdr-l"><div class="logo">PERTAMINA<span>LUBRICANTS</span></div><div>'
@@ -387,6 +442,10 @@ def render_pdf(pages: list[dict], title: str, approved_label: str = "") -> bytes
     c.setTitle(title)
     mx, my = 9 * mm, 7 * mm
     for p in pages:
+        if p.get("layout"):
+            _pdf_special(c, p, W, H, mx, fonts)
+            c.showPage()
+            continue
         top = _pdf_header(c, p, W, H, mx, my, fonts, approved_label)
         _pdf_footer(c, p, W, mx, my, fonts)
         body_h = top - (my + 12)
@@ -398,6 +457,59 @@ def render_pdf(pages: list[dict], title: str, approved_label: str = "") -> bytes
         c.showPage()
     c.save()
     return buf.getvalue()
+
+
+def _pdf_special(c, p, W, H, mx, fonts) -> None:
+    """Halaman cover / divider / penutup (latar navy penuh)."""
+    from reportlab.lib.utils import simpleSplit
+
+    reg, bold, _ = fonts
+    lay = p.get("layout")
+    c.setFillColor(_hex(NAVY))
+    c.rect(0, 0, W, H, stroke=0, fill=1)
+    center = lay == "closing"
+    x = W / 2 if center else mx + 30
+    y = H * (0.72 if lay == "cover" else 0.6)
+
+    def draw(text, font, size, color, yy, width=W - 2 * mx - 60):
+        c.setFillColor(_hex(color))
+        c.setFont(font, size)
+        for ln in simpleSplit(_pdf_glyphs(str(text or "")), font, size, width):
+            (c.drawCentredString if center else c.drawString)(x, yy, ln)
+            yy -= size * 1.25
+        return yy
+
+    if lay == "cover":
+        c.setFillColor(_hex("#FFFFFF"))
+        c.rect(x, y + 30, 92, 28, stroke=0, fill=1)
+        c.setFillColor(_hex(NAVY))
+        c.setFont(bold, 12)
+        c.drawString(x + 6, y + 45, "PERTAMINA")
+        c.setFont(reg, 5.5)
+        c.drawString(x + 6, y + 36, "LUBRICANTS")
+    y = draw(str(p.get("kicker", "")).upper(), bold, 8, "#FDE68A", y)
+    y = draw(p.get("title"), bold, 24 if lay == "cover" else 22, "#FFFFFF", y - 22, W * 0.75)
+    y = draw(p.get("sub") or p.get("body"), reg, 10.5, "#FDE68A" if lay == "cover" else "#CBD5E1", y - 4, W * 0.7)
+    meta = p.get("meta") or []
+    if meta:
+        bw = (W - 2 * mx - 60 - 12 * (len(meta) - 1)) / len(meta)
+        for i, m in enumerate(meta):
+            bx = x + i * (bw + 12)
+            c.setFillColor(_hex(NAVY2))
+            c.rect(bx, y - 70, bw, 56, stroke=0, fill=1)
+            c.setFillColor(_hex(GOLD2))
+            c.rect(bx, y - 16, bw, 2, stroke=0, fill=1)
+            c.setFillColor(_hex("#FFFFFF"))
+            c.setFont(bold, 8)
+            c.drawString(bx + 6, y - 28, _pdf_glyphs(str(m.get("title", "")))[:60])
+            yy = y - 39
+            c.setFillColor(_hex("#CBD5E1"))
+            c.setFont(reg, 6.5)
+            for ln in simpleSplit(str(m.get("body", "")), reg, 6.5, bw - 12)[:4]:
+                c.drawString(bx + 6, yy, ln)
+                yy -= 8
+        y -= 80
+    draw(p.get("foot"), reg, 7, "#94A3B8", min(y - 10, 60))
 
 
 def _hex(col: str):
@@ -423,7 +535,7 @@ def _pdf_header(c, p, W, H, mx, my, fonts, approved_label) -> float:
     c.setFillColor(_hex(NAVY))
     c.setFont(bold, 10)
     title = str(p.get("title", ""))
-    c.drawString(tx, y - 16, title[:110])
+    c.drawString(tx, y - 16, _pdf_glyphs(title)[:110])
     if p.get("tag"):
         tw = c.stringWidth(title[:110], bold, 10)
         c.setFillColor(_hex(GOLD2))
@@ -433,7 +545,7 @@ def _pdf_header(c, p, W, H, mx, my, fonts, approved_label) -> float:
         c.drawString(tx + tw + 8.5, y - 14.5, p["tag"])
     c.setFillColor(_hex(GOLD2))
     c.setFont(reg, 5.8)
-    c.drawString(tx, y - 24, str(p.get("sub", ""))[:150])
+    c.drawString(tx, y - 24, _pdf_glyphs(str(p.get("sub", "")))[:150])
     c.setFillColor(_hex(GRAY))
     c.setFont(reg, 5.2)
     c.drawRightString(W - mx, y - 10, str(p.get("right", "")))
@@ -464,7 +576,15 @@ def _para(text, font, size, color=TEXT3, leading=None, align=0):
 
     st = ParagraphStyle("p", fontName=font, fontSize=size, leading=leading or size * 1.3, textColor=_hex(color),
                         alignment=align)
-    return Paragraph(_html.escape("" if text is None else str(text)), st)
+    return Paragraph(_html.escape(_pdf_glyphs("" if text is None else str(text))), st)
+
+
+# Glyph yang tidak ada di font PDF (Liberation Sans) → padanan yang ada, supaya tidak tampil sebagai kotak.
+_PDF_GLYPHS = str.maketrans({"✓": "√", "✔": "√", "✕": "×", "✖": "×", "✗": "×"})
+
+
+def _pdf_glyphs(text: str) -> str:
+    return text.translate(_PDF_GLYPHS)
 
 
 def _flow(b: dict, width: float, fonts) -> list:  # noqa: C901
@@ -607,6 +727,45 @@ def _flow(b: dict, width: float, fonts) -> list:  # noqa: C901
         return [_para(b.get("text"), ital, 4.9, GRAY), Spacer(1, 2)]
     if t == "text":
         return [_para(b.get("text"), reg, 6.1, TEXT3), Spacer(1, 2)]
+    if t == "products":
+        items = b.get("items") or []
+        if not items:
+            return []
+        gap = 5
+        cw = (width - gap * (len(items) - 1)) / len(items)
+        row, widths = [], []
+        for i, it in enumerate(items):
+            img = None
+            if it.get("image"):
+                try:
+                    img = Image(io.BytesIO(it["image"]), width=cw - 10, height=70, kind="proportional")
+                except Exception:  # noqa: BLE001
+                    img = None
+            pic = Table([[img or _para(NO_PHOTO, ital, 5.5, GRAY2, align=1)]], colWidths=[cw - 10], rowHeights=[72])
+            pic.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, _hex(BORDER)), ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                                     ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+            kp = it.get("kpis") or []
+            kt = Table([[[_para(v, bold, 8, NAVY, align=1), _para(lbl, reg, 4.8, GRAY, align=1)] for v, lbl in kp]],
+                       colWidths=[(cw - 10) / max(len(kp), 1)] * max(len(kp), 1)) if kp else Spacer(1, 1)
+            if kp:
+                kt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), _hex(BG3)), ("LEFTPADDING", (0, 0), (-1, -1), 1),
+                                        ("RIGHTPADDING", (0, 0), (-1, -1), 1)]))
+            row.append([pic, Spacer(1, 2), _para(str(it.get("seg", "")).upper(), bold, 4.9, GRAY),
+                        _para(it.get("title"), bold, 6.5, NAVY), kt, Spacer(1, 2), _para(it.get("body"), reg, 5.4, TEXT3),
+                        _para(it.get("source"), ital, 4.6, GRAY)])
+            widths.append(cw)
+            if i < len(items) - 1:
+                row.append("")
+                widths.append(gap)
+        tb = Table([row], colWidths=widths)
+        style = [("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                 ("RIGHTPADDING", (0, 0), (-1, -1), 5), ("TOPPADDING", (0, 0), (-1, -1), 4),
+                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
+        for i in range(len(items)):
+            style += [("BOX", (i * 2, 0), (i * 2, 0), 0.6, _hex(BORDER)),
+                      ("LINEBEFORE", (i * 2, 0), (i * 2, 0), 2.4, _hex(GOLD2))]
+        tb.setStyle(TableStyle(style))
+        return [tb, Spacer(1, 4)]
     return []
 
 
@@ -622,6 +781,9 @@ def render_pptx(pages: list[dict], title: str, approved_label: str = "") -> byte
     blank = prs.slide_layouts[6]
     for p in pages:
         s = prs.slides.add_slide(blank)
+        if p.get("layout"):
+            _pptx_special(s, p, 841.89, 595.28)
+            continue
         mx, my = 25.5, 20.0
         y = _pptx_header(s, p, 841.89, mx, my, approved_label)
         _pptx_footer(s, p, 841.89, 595.28, mx, my)
@@ -681,6 +843,72 @@ def _text(s, x, y, w, h, runs, size=7, color=TEXT3, bold=False, align="l", itali
         r.font.name = "Arial"
         r.font.color.rgb = _rgb(col)
     return tb
+
+
+def _pptx_special(s, p, W, H) -> None:
+    lay = p.get("layout")
+    _box(s, 0, 0, W, H, fill=NAVY)
+    center = lay == "closing"
+    x, y = (60, H * (0.22 if lay == "cover" else 0.33))
+    al = "c" if center else "l"
+    if lay == "cover":
+        _box(s, x, y - 44, 92, 28, fill="#FFFFFF")
+        _text(s, x + 6, y - 41, 84, 24, [("PERTAMINA", 12, NAVY, True), ("LUBRICANTS", 5.5, NAVY, False)])
+    lines = [(str(p.get("kicker", "")).upper(), 8, "#FDE68A", True), (p.get("title", ""), 24 if lay == "cover" else 22,
+                                                                     "#FFFFFF", True),
+             (p.get("sub") or p.get("body") or "", 10.5, "#FDE68A" if lay == "cover" else "#CBD5E1", False)]
+    _text(s, x, y, W - 2 * x, 150, lines, align=al)
+    meta = p.get("meta") or []
+    if meta:
+        bw = (W - 2 * x - 12 * (len(meta) - 1)) / len(meta)
+        for i, m in enumerate(meta):
+            bx = x + i * (bw + 12)
+            _box(s, bx, y + 165, bw, 64, fill=NAVY2)
+            _box(s, bx, y + 165, bw, 2, fill=GOLD2)
+            _text(s, bx + 6, y + 171, bw - 12, 56, [(m.get("title", ""), 8, "#FFFFFF", True),
+                                                    (m.get("body", ""), 6.5, "#CBD5E1", False)])
+    if p.get("foot"):
+        _text(s, x, H - 70, W - 2 * x, 30, p["foot"], size=7, color="#94A3B8", align=al)
+
+
+def _pptx_products(s, items: list[dict], x: float, y: float, w: float) -> float:
+    from pptx.util import Pt
+
+    if not items:
+        return 0
+    gap, h = 5, 190
+    cw = (w - gap * (len(items) - 1)) / len(items)
+    for i, it in enumerate(items):
+        cx = x + i * (cw + gap)
+        _box(s, cx, y, cw, h, fill="#FFFFFF", line=BORDER)
+        _box(s, cx, y, 2.4, h, fill=GOLD2)
+        ph, pw = 70, cw - 12
+        placed = False
+        if it.get("image"):
+            try:
+                from PIL import Image as _PIL
+
+                iw, ih = _PIL.open(io.BytesIO(it["image"])).size
+                scale = min(pw / iw, ph / ih)
+                dw, dh = iw * scale, ih * scale
+                s.shapes.add_picture(io.BytesIO(it["image"]), Pt(cx + 6 + (pw - dw) / 2), Pt(y + 5 + (ph - dh) / 2),
+                                     Pt(dw), Pt(dh))
+                placed = True
+            except Exception:  # noqa: BLE001
+                placed = False
+        if not placed:
+            _box(s, cx + 6, y + 5, pw, ph, fill=BG2, line=BORDER)
+            _text(s, cx + 6, y + 36, pw, 10, NO_PHOTO, size=5.5, color=GRAY2, align="c", italic=True)
+        _text(s, cx + 6, y + 79, pw, 22, [(str(it.get("seg", "")).upper(), 4.9, GRAY, True),
+                                          (it.get("title", ""), 6.5, NAVY, True)])
+        kp = it.get("kpis") or []
+        kw = pw / max(len(kp), 1)
+        for j, (v, lbl) in enumerate(kp):
+            _box(s, cx + 6 + j * kw, y + 103, kw - 2, 20, fill=BG3)
+            _text(s, cx + 6 + j * kw, y + 105, kw - 2, 18, [(v, 7.5, NAVY, True), (lbl, 4.6, GRAY, False)], align="c")
+        _text(s, cx + 6, y + 127, pw, 50, [(it.get("body", ""), 5.4, TEXT3, False)])
+        _text(s, cx + 6, y + h - 12, pw, 10, it.get("source", ""), size=4.6, color=GRAY, italic=True)
+    return h + 5
 
 
 def _pptx_header(s, p, W, mx, my, approved_label) -> float:
@@ -786,6 +1014,8 @@ def _place(s, b: dict, x: float, y: float, w: float) -> float:  # noqa: C901
     if t == "text":
         _text(s, x, y, w, 10, b.get("text"), size=6.1)
         return 12
+    if t == "products":
+        return _pptx_products(s, b.get("items") or [], x, y, w)
     return 0
 
 

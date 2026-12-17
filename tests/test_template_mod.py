@@ -167,11 +167,27 @@ class ToolRoutingTest(unittest.TestCase):
 
     def test_without_modifikasi_standard_template_unchanged(self):
         from library_agent.tools.report_tools import generate_battlefield_report
-        with mock.patch.object(TM, "render") as r:
-            res = generate_battlefield_report(tool_context=ctx("r3"), output_format="html")
+        with mock.patch.object(TM, "render") as r, \
+                mock.patch("library_agent.product_images.lookup", return_value=(None, "")) as lk:
+            ask = generate_battlefield_report(tool_context=ctx("r3"), output_format="html")
+            lk.assert_not_called()
+            res = generate_battlefield_report(tool_context=ctx("r3"), output_format="html", sumber_foto="otomatis")
         r.assert_not_called()
+        # panggilan pertama: klarifikasi foto produk sorotan ke user (bukan langsung membuat laporan)
+        self.assertEqual(ask["status"], "needs_input")
+        self.assertTrue(ask["produk_sorotan"])
+        self.assertIn("unggah", ask["message"])
         self.assertEqual(res["status"], "ok")
+        self.assertTrue(lk.called)  # user menyerahkan ke ADK -> dicari otomatis
         self.assertNotIn("modifikasi", res["message"])
+
+    def test_photo_modes(self):
+        from library_agent.tools.report_tools import _photo_mode
+        self.assertEqual(_photo_mode("", ""), "")
+        self.assertEqual(_photo_mode("otomatis", ""), "otomatis")
+        self.assertEqual(_photo_mode("pakai data ADK saja", ""), "otomatis")
+        self.assertEqual(_photo_mode("tanpa foto", ""), "tanpa")
+        self.assertEqual(_photo_mode("", "Shell Rimula=d3"), "unggahan")
 
 
 @unittest.skipUnless(HAVE_LIBS, "matplotlib/python-pptx/reportlab belum terpasang")

@@ -35,7 +35,8 @@ KINDS = {
     "harga": ("report_tools", "generate_price_dashboard", ("period", "compare_period", "title", "modifikasi")),
     "industri": ("report_tools", "generate_industry_report", ("period", "competitor", "title", "modifikasi")),
     "planogram": ("report_tools", "generate_planogram_report", ("period", "compare_period", "title", "focus", "modifikasi")),
-    "battlefield": ("report_tools", "generate_battlefield_report", ("period", "compare_period", "title", "focus", "modifikasi")),
+    "battlefield": ("report_tools", "generate_battlefield_report", ("period", "compare_period", "title", "focus", "modifikasi",
+                                                                    "foto_produk", "sumber_foto")),
     "custom": ("report_tools", "generate_custom_report", ("request", "source", "period", "data_questions", "file_id",
                                                           "instruction_doc_id")),
     "rfm": ("rfm_tools", "analisis_rfm", ("region", "cutoff", "fokus")),
@@ -168,7 +169,8 @@ def buat_laporan_sekaligus(tool_context: ToolContext, laporan: list[str], output
             - "harga | period=2026-Q3 | compare_period=2026-Q2"   (dashboard daya saing harga retail)
             - "industri | period=Agustus 2026 | competitor=Shell"
             - "planogram | period=2026-Q3 | compare_period=2026-Q2 | focus=..."
-            - "battlefield | period=2026-Q3 | compare_period=2026-Q2"
+            - "battlefield | period=2026-Q3 | compare_period=2026-Q2 | sumber_foto=otomatis"  (sumber_foto / foto_produk
+              sesuai jawaban user soal foto produk sorotan; bila belum ditanyakan, alat meminta Anda bertanya)
             - "custom | source=retail | request=Analisis harga Fastron di Zona 2 Q3 untuk manajemen"
               (source: retail / industri / planogram / sellout / retail_planogram; opsional data_questions=a; b)
             - "rfm | region=semua"  (atau region=SR1, SR3 / nasional; hasil selalu HTML + Excel)

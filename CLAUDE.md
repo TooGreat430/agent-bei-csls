@@ -1,7 +1,7 @@
 # Marketing Insight Assistant — ADK agent untuk PT Pertamina Lubricants (PTPL)
 
 Vendor: tim mii.co.id (Jason Kusuma). Klien: tim MIR PTPL (user NON-IT). Bahasa ke user & dokumen: **Indonesia**.
-Agent ADK di Agent Engine, dipakai lewat **Gemini Enterprise (GE)**. Versi terakhir: **v3.7.1** (343 uji; v3.6 = 278).
+Agent ADK di Agent Engine, dipakai lewat **Gemini Enterprise (GE)**. Versi terakhir: **v3.7.2** (battlefield V7 + foto SKU; v3.7.1 = 343 uji).
 Detail lengkap: `README.md` (fitur per versi), `PANDUAN_DEPLOY_V3.6.md` (deploy terbaru; v3.5 untuk riwayat), `PANDUAN_SELLOUT.md`,
 `PANDUAN_CLAUDE_DAN_SKILL.md`. Pengetahuan non-kode di `docs/knowledge/`: `keputusan.md` (keputusan + alasan per
 versi), `insiden.md` (riwayat error & log), `biaya_sizing.md` (sizing & tarif), `klien.md` (konteks & ekspektasi
@@ -48,6 +48,10 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
   `planner` (storyboard Claude, `key_numbers`, `Pool` pemeriksa angka, 1 revisi, `fallback_storyboard`, `make_report`)
   · `tools/visual_report_tools.py` (`buat_laporan_visual`, `revisi_laporan_visual`; bahan dari `report_tools._gather_source`)
   · `tools/template_mod.py` (template baku + `modifikasi` user → dataset template → perencana visual; gagal → template baku)
+- `battlefield_data.py` + `battlefield_report.py`: template Battlefield = struktur MIR V7 (cover, 01 C-Level, 02 Brand Owner
+  per segmen, 03 Sales Region; indeks prioritas P1–P4) · `product_images.py` + `scripts/set_product_image.py`: foto SKU
+  produk sorotan: unggahan chat (`foto_produk`) → pustaka `config/product_images/` → crop tervalidasi Visual Merchandiser
+  (project `visual-merchandiser-432308`, butuh IAM baca) → kotak kosong; harga = survei. Cek: `set_product_image.py cek`
 - `custom_report.py` + `report_assets/custom_prompts/*.txt` (prompt MIR per domain) · `ptpl_design.py`, `html_convert.py`
 - `usage.py` meteran & batas biaya · `config.py` (`live()` = settings.json, cache 5 menit)
 
@@ -100,6 +104,10 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
 - Jawaban ringkas, Bahasa Indonesia, jujur soal keterbatasan; sertakan cara verifikasi (perintah/log).
 
 ## Status & pekerjaan terbuka
+- **17 Des — v3.7.2 battlefield V7 + foto SKU**: belum commit/deploy. Setelah deploy: unggah foto SKU yang di-highlight
+  (`set_product_image.py list/upload`), uji `preview_battlefield_report`. IAM baca SA agent ke
+  dataset `ptpl_result` + bucket `visual-merchandisers-bucket-prod` BELUM diberikan (menunggu persetujuan). Head-to-head tetap kosong sampai PAIR_KIMAP
+  diisi Data Engineer.
 - **24 Nov — sandbox (UAT TC-11)**: `siapkan_sandbox` gagal karena SDK agentplatform memakai `client.sandboxes.*`
   (bukan `client.agent_engines.sandboxes.*`). Diperbaiki di `code_exec.py` (`sandboxes(client)`, `_client()` mencoba
   agentplatform lalu vertexai). Perlu deploy + `python scripts/check_code_execution.py` (cetak SDK yang dipakai).

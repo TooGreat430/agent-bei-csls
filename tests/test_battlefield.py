@@ -97,11 +97,97 @@ class SampleTemplateTest(unittest.TestCase):
         self.assertTrue(self.ds["threats"])
 
     def test_pages(self):
-        self.assertEqual(len(self.pages), 6)
-        kick = " ".join(p["kicker"] for p in self.pages)
-        for part in ("RINGKASAN", "KATEGORI", "HEAD-TO-HEAD", "MOMENTUM", "SALES REGION", "ACTION MATRIX"):
+        """Struktur V7: cover, kerangka, 3 divider audiens, halaman per segmen, closing."""
+        kick = " ".join(p.get("kicker", "") for p in self.pages)
+        for part in ("P02", "P03A", "P03B", "P03C", "P03D", "P03E", "P04", "P05", "P06A", "P06B", "P07", "P08", "P09",
+                     "P10", "P11", "P12", "P13", "P14", "STAKEHOLDER REVIEW · 03"):
             self.assertIn(part, kick)
-        self.assertTrue(all(not p["draft"] for p in self.pages))
+        self.assertEqual(self.pages[0]["layout"], "cover")
+        self.assertEqual(self.pages[-1]["layout"], "closing")
+        self.assertEqual(sum(p.get("layout") == "divider" for p in self.pages), 3)
+        self.assertTrue(all(not p.get("draft") for p in self.pages))
+
+    def test_priorities_and_leaders(self):
+        pr = self.ds["priorities"]
+        self.assertTrue(pr)
+        self.assertEqual([x["priority"] for x in pr], sorted((x["priority"] for x in pr), reverse=True))
+        for x in pr:
+            self.assertIn(x["band"], ("P1", "P2", "P3", "P4"))
+            self.assertTrue(0 <= x["priority"] <= 100)
+        self.assertEqual(pr[0]["band"], "P1")  # dinormalisasi ke maksimum
+        self.assertTrue(self.ds["cat_leaders"])
+        self.assertTrue(self.ds["regional_priorities"])
+        self.assertIn("prioritas_kategori", bd.compact(self.ds))
+
+    def test_highlight_products_price_from_survey(self):
+        hl = br.highlight_products(self.ds)
+        self.assertTrue(1 <= len(hl) <= 3)
+        self.assertEqual(len({(h["brand"], h["series"]) for h in hl}), len(hl))
+        for h in hl:
+            if h["price"]:  # harga kartu = harga/L survei untuk produk yang sama (dihitung kode)
+                self.assertGreater(h["price"]["hj"], 0)
+
+    def test_product_photo_follows_highlight(self):
+        from PIL import Image
+
+        from library_agent import product_images as pi
+
+        buf = io.BytesIO()
+        Image.new("RGB", (60, 90), (200, 60, 60)).save(buf, "PNG")
+        h = br.highlight_products(self.ds)[0]
+        pages = br.build_pages(self.ds, br.fallback_narrative(self.ds), images={pi.key(h["brand"], h["series"]): buf.getvalue()})
+        blocks = [b for p in pages for b in p.get("blocks", []) if b.get("type") == "products"]
+        self.assertEqual(len(blocks), 1)
+        items = blocks[0]["items"]
+        self.assertIsNotNone(items[0]["image"])
+        self.assertTrue(all(i["image"] is None for i in items[1:]))
+        html = ptpl_design.render_html(pages, "Uji").decode()
+        self.assertIn("data:image/png;base64,", html)
+        self.assertIn(ptpl_design.NO_PHOTO, html)
+        self.assertTrue(ptpl_design.render_pdf(pages, "Uji").startswith(b"%PDF"))
+        self.assertTrue(ptpl_design.render_pptx(pages, "Uji"))
+
+    def test_load_images_never_raises(self):
+        from unittest import mock
+
+        with mock.patch("library_agent.product_images.lookup", side_effect=RuntimeError("bucket")):
+            self.assertEqual(br.load_images(self.ds), ({}, []))
+        h = br.highlight_products(self.ds)[0]
+        from library_agent import product_images as pi
+
+        k = pi.key(h["brand"], h["series"])
+        with mock.patch("library_agent.product_images.lookup", return_value=(None, "")) as lk:
+            images, info = br.load_images(self.ds, {k: b"foto-user"})
+        self.assertEqual(images[k], (b"foto-user", pi.SRC_CHAT))  # unggahan user diutamakan
+        self.assertEqual(lk.call_count, len(info) - 1)
+        self.assertTrue(all(i["foto"] == "belum tersedia" for i in info[1:]))
+
+    def test_chat_upload_photo_used_and_saved(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from library_agent.tools import report_tools as rt
+
+        h = br.highlight_products(self.ds)[0]
+        spec = f"{h['brand']} {h['series']}=d3; Yamalube Silver=d4"
+        with mock.patch("library_agent.vision.images_for", side_effect=lambda st, ids: [{"doc_id": ids[0]}]), \
+                mock.patch("library_agent.vision.payloads", side_effect=lambda docs: [(docs[0]["doc_id"], b"J", "image/jpeg")]), \
+                mock.patch("library_agent.product_images.save", side_effect=RuntimeError("izin")) as save:
+            uploads, note = rt._chat_product_photos(NS(state={}), self.ds, spec)
+        from library_agent import product_images as pi
+
+        self.assertEqual(uploads, {pi.key(h["brand"], h["series"]): b"J"})
+        save.assert_called_once()           # gagal simpan ke pustaka tidak menggagalkan laporan
+        self.assertIn("Yamalube Silver", note)  # bukan produk sorotan -> dijelaskan, bukan error
+        self.assertEqual(rt._chat_product_photos(NS(state={}), self.ds, ""), ({}, ""))
+
+    def test_paged_long_table(self):
+        rows = [{"cells": [{"t": str(i)}, {"t": "x"}]} for i in range(60)]
+        pages = br._paged({"kicker": "PX", "title": "T"}, [], [("S", "", ["a", "b"], [1, 1], rows)], [], max_rows=26)
+        self.assertEqual(len(pages), 3)
+        self.assertIn("LANJUTAN", pages[1]["kicker"])
+        n = sum(len(b["rows"]) for p in pages for b in p["blocks"] if b.get("type") == "table")
+        self.assertEqual(n, 60)  # tidak ada baris yang hilang
 
     def test_fallback_grounded(self):
         _, dropped = br.clean_narrative(br.fallback_narrative(self.ds), bd.dataset_numbers(self.ds), br.CARD_KEYS)
@@ -111,10 +197,11 @@ class SampleTemplateTest(unittest.TestCase):
         from pptx import Presentation
 
         html = ptpl_design.render_html(self.pages, "Uji").decode()
-        self.assertEqual(html.count('<section class="page">'), 6)
+        n = len(self.pages)
+        self.assertEqual(html.count('<section class="page'), n)
         self.assertIn("RETAIL × PLANOGRAM", html)
         self.assertTrue(ptpl_design.render_pdf(self.pages, "Uji").startswith(b"%PDF"))
-        self.assertEqual(len(Presentation(io.BytesIO(ptpl_design.render_pptx(self.pages, "Uji"))).slides), 6)
+        self.assertEqual(len(Presentation(io.BytesIO(ptpl_design.render_pptx(self.pages, "Uji"))).slides), n)
 
     def test_custom_input_block(self):
         block = cr.battlefield_block(self.ds)

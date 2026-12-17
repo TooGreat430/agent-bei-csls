@@ -105,6 +105,12 @@ class Settings:
     planogram_default_period: str = field(default_factory=lambda: _env("LIB_PLANOGRAM_DEFAULT_PERIOD", "2026-Q3"))
     # Ambang kuadran matriks KIMAP: rasio carry PTPL / leader kompetitor (%).
     planogram_carry_ratio_line: float = field(default_factory=lambda: float(_env("LIB_PLANOGRAM_CARRY_RATIO_LINE", "70")))
+    # Foto SKU produk sorotan dari project visual-merchandiser (crop rak yang sudah divalidasi / confidence tinggi).
+    vm_image_dataset: str = field(default_factory=lambda: _env("LIB_VM_IMAGE_DATASET", "visual-merchandiser-432308.ptpl_result"))
+    vm_image_bucket: str = field(default_factory=lambda: _env("LIB_VM_IMAGE_BUCKET", "visual-merchandisers-bucket-prod"))
+    vm_image_prefix: str = field(default_factory=lambda: _env("LIB_VM_IMAGE_PREFIX", "shelves/processed_image"))
+    vm_image_min_confidence: float = field(default_factory=lambda: float(_env("LIB_VM_IMAGE_MIN_CONFIDENCE", "0.9")))
+    vm_image_enabled: bool = field(default_factory=lambda: _env("LIB_VM_IMAGE_ENABLED", "true").lower() == "true")
     # Laporan gabungan Retail x Planogram (Competitive Battlefield): batas sampel harga per sisi.
     battlefield_min_price_n: int = field(default_factory=lambda: int(_env("LIB_BATTLEFIELD_MIN_PRICE_N", "10")))
     # Sel dengan total carry di bawah angka ini ditandai "sampel kecil".
@@ -233,6 +239,11 @@ RUNTIME_KEYS: dict[str, type] = {
     "price_sandbox_gib_hour": float,
     "planogram_min_carry": int,
     "battlefield_min_price_n": int,
+    "vm_image_dataset": str,
+    "vm_image_bucket": str,
+    "vm_image_prefix": str,
+    "vm_image_min_confidence": float,
+    "vm_image_enabled": bool,
     "industry_table": str,
     "industry_htd_column": str,
     "industry_segment_column": str,
