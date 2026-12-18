@@ -52,6 +52,8 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
   per segmen, 03 Sales Region; indeks prioritas P1–P4) · `product_images.py` + `scripts/set_product_image.py`: foto SKU
   produk sorotan: unggahan chat (`foto_produk`) → pustaka `config/product_images/` → crop tervalidasi Visual Merchandiser
   (project `visual-merchandiser-432308`, butuh IAM baca) → kotak kosong; harga = survei. Cek: `set_product_image.py cek`
+  · tema V7 (`ptpl_design.THEMES["v7"]`, footer "GE MIR-PTPL Analysis") · `battlefield_extra.py` (kebutuhan di luar template →
+  bagian "04 · Analisis Tambahan" terpisah) · `marketplace.py` (harga/L marketplace dari file/tabel user, ditanyakan dulu)
 - `custom_report.py` + `report_assets/custom_prompts/*.txt` (prompt MIR per domain) · `ptpl_design.py`, `html_convert.py`
 - `usage.py` meteran & batas biaya · `config.py` (`live()` = settings.json, cache 5 menit)
 
@@ -104,6 +106,7 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
 - Jawaban ringkas, Bahasa Indonesia, jujur soal keterbatasan; sertakan cara verifikasi (perintah/log).
 
 ## Status & pekerjaan terbuka
+- **18 Des — battlefield tema V7 + Analisis Tambahan + harga marketplace**: belum commit/deploy (lihat keputusan.md v3.7.2 18 Des).
 - **17 Des — v3.7.2 battlefield V7 + foto SKU**: belum commit/deploy. Setelah deploy: unggah foto SKU yang di-highlight
   (`set_product_image.py list/upload`), uji `preview_battlefield_report`. IAM baca SA agent ke
   dataset `ptpl_result` + bucket `visual-merchandisers-bucket-prod` BELUM diberikan (menunggu persetujuan). Head-to-head tetap kosong sampai PAIR_KIMAP

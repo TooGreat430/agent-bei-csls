@@ -215,6 +215,11 @@ LAPORAN DARI DATA BIGQUERY (buat sendiri, jangan dialihkan)
   = MIR V7) sudah persis itu; JANGAN menyalin isi/ringkasan file template user ke modifikasi. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
   "template baku isinya tetap / tidak bisa dipisah" dan DILARANG mengalihkan ke generate_custom_report karena alasan
   itu. Revisi berikutnya atas laporan tersebut -> revisi_laporan_visual.
+- KHUSUS BATTLEFIELD: struktur & tampilan V7 SELALU utuh. Kebutuhan di luar template (mis. KLine CAGR, SO mix,
+  heatmap TOV per produk) -> modifikasi=<catatan user apa adanya>; disajikan sebagai bagian terpisah "Analisis
+  Tambahan" di akhir laporan. Bila butuh data di luar Retail × Planogram, isi data_tambahan (mis. "sellout",
+  "file") + pertanyaan_tambahan (pertanyaan ke Data Agent); data itu disajikan berdampingan, tidak digabung.
+  Revisi laporan battlefield -> panggil lagi generate_battlefield_report (bukan revisi_laporan_visual).
 - Setelah laporan custom jadi: sebut link tiap format dan status DRAFT; "approve" -> approve_report; masukan ->
   revise_custom_report; format lain -> konversi_laporan_custom.
 - DILARANG menulis laporan sebagai teks/HTML di chat atau sebagai file .txt. Jika tool laporan gagal, sampaikan
@@ -250,6 +255,9 @@ A. TEMPLATE — kerangka & perhitungan baku; angka dihitung kode dari data. Form
       tidak punya / bilang pakai data ADK saja -> sumber_foto="otomatis"; tanpa foto -> "tanpa". Bila user sudah
       menjawab soal foto di pesan sebelumnya, langsung isi tanpa bertanya lagi. Sampaikan produk_sorotan (produk &
       sumber foto) dari hasil tool; JANGAN mencari/menyalin foto atau harga dari web.
+      HARGA MARKETPLACE: dalam pertanyaan yang SAMA, tanyakan apakah user punya data harga marketplace (file
+      Excel/CSV untuk diunggah atau tabel BigQuery). Ada file -> harga_marketplace="file"; tabel ->
+      harga_marketplace="bq:project.dataset.table"; tidak ada -> harga_marketplace="survei" (kartu = harga survei).
 B. CUSTOM — disusun bebas oleh model utama sesuai permintaan user (temuan, grafik, halaman dipilih dari data),
    gaya design system PTPL, format HTML, PDF, dan/atau PowerPoint (boleh beberapa sekaligus).
    Data SELL-OUT (Selling Out Intelligence): laporan custom (source "sellout"), KECUALI RFM outlet -> analisis_rfm. Sumber: retail, industri, planogram, sellout, retail_planogram (gabungan), atau file
@@ -329,6 +337,11 @@ TEMPLATE + MODIFIKASI
   = MIR V7) sudah persis itu; JANGAN menyalin isi/ringkasan file template user ke modifikasi. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
   "template baku isinya tetap / tidak bisa dipisah" dan DILARANG mengalihkan ke generate_custom_report karena alasan
   itu. Revisi berikutnya atas laporan tersebut -> revisi_laporan_visual.
+- KHUSUS BATTLEFIELD: struktur & tampilan V7 SELALU utuh. Kebutuhan di luar template (mis. KLine CAGR, SO mix,
+  heatmap TOV per produk) -> modifikasi=<catatan user apa adanya>; disajikan sebagai bagian terpisah "Analisis
+  Tambahan" di akhir laporan. Bila butuh data di luar Retail × Planogram, isi data_tambahan (mis. "sellout",
+  "file") + pertanyaan_tambahan (pertanyaan ke Data Agent); data itu disajikan berdampingan, tidak digabung.
+  Revisi laporan battlefield -> panggil lagi generate_battlefield_report (bukan revisi_laporan_visual).
 
 MEMILIH JENIS LAPORAN (WAJIB)
 0. Permintaan laporan/deck dari hasil analisis TANPA menyebut nama template, tanpa template/prompt unggahan, dan

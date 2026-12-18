@@ -199,9 +199,25 @@ class SampleTemplateTest(unittest.TestCase):
         html = ptpl_design.render_html(self.pages, "Uji").decode()
         n = len(self.pages)
         self.assertEqual(html.count('<section class="page'), n)
-        self.assertIn("RETAIL × PLANOGRAM", html)
+        # Tema V7 (warna, cover terang, tanpa logo) + label footer permintaan klien.
+        self.assertIn('id="tema-v7"', html)
+        self.assertIn("cover-page", html)
+        self.assertIn("GE MIR-PTPL Analysis", html)
+        self.assertNotIn("RETAIL × PLANOGRAM", html)
+        self.assertEqual(ptpl_design.NAVY, "#0C1E3C")  # tema dikembalikan setelah render
         self.assertTrue(ptpl_design.render_pdf(self.pages, "Uji").startswith(b"%PDF"))
         self.assertEqual(len(Presentation(io.BytesIO(ptpl_design.render_pptx(self.pages, "Uji"))).slides), n)
+
+    def test_footer_label(self):
+        self.assertEqual(br.footer_text("Q3 2026"),
+                         "Marketing Intelligence & Research — PTPL 2026   |   GE MIR-PTPL Analysis")
+        self.assertTrue(all(p.get("theme") == "v7" and "GE MIR-PTPL Analysis" in p["footer"] for p in self.pages))
+
+    def test_other_reports_keep_ptpl_theme(self):
+        pages = [{"type": "cover", "title": "Uji"}, {"type": "content", "title": "Isi", "blocks": []}]
+        html = ptpl_design.render_html(pages, "Uji").decode()
+        self.assertNotIn('id="tema-v7"', html)
+        self.assertIn(ptpl_design.COMPANY_FOOTER, html)
 
     def test_custom_input_block(self):
         block = cr.battlefield_block(self.ds)

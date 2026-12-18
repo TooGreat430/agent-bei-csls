@@ -24,9 +24,14 @@ from .planogram_report import OWNERS, _CARD, _cards, av, clean_narrative, delta_
 logger = logging.getLogger(__name__)
 TAG = "RETAIL × PLANOGRAM"
 CARD_KEYS = ("ringkasan", "kategori", "head_to_head", "momentum", "regional", "segmen")
-STATUS_COLOR = {"Pemenang Kompetitif": "#15803D", "Gap Eksekusi": "#D97706", "Gap Ekonomi": "#B58012",
-                "Gap Ekonomi + Eksekusi": "#EA580C", "Gap Harga": "#1D4ED8", "Double Jeopardy": "#DC2626",
-                "Data harga belum tersedia": "#94A3B8"}
+# Palet gaya V7 (laporan MIR "FINAL REVIEW V7"): status & segmen berwarna lembut, sama dengan contoh klien.
+STATUS_COLOR = {"Pemenang Kompetitif": "#5B9276", "Gap Eksekusi": "#C49343", "Gap Ekonomi": "#D2A75C",
+                "Gap Ekonomi + Eksekusi": "#C9864F", "Gap Harga": "#5C83A3", "Double Jeopardy": "#C95E55",
+                "Data harga belum tersedia": "#9AA8B1"}
+SEG_COLOR = {"MCO": "#D9B36C", "PCO": "#B99BBF", "COMMERCIAL": "#93B5A1"}
+BAND_COLOR = {"P1": "#C96B63", "P2": "#D2A75C", "P3": "#668EAD", "P4": "#72A28B"}
+THEME = "v7"
+FOOTER_LABEL = "GE MIR-PTPL Analysis"   # arahan klien 17 Des: ganti label analitik di footer
 ACTIONS = [
     ("Double Jeopardy", "Harga lebih mahal + planogram lemah", "Brand + Sales + Management",
      "Intervensi gabungan: tinjau proposisi harga dan distribusi sekaligus", "Gap AV & rasio carry membaik"),
@@ -337,11 +342,13 @@ PHOTO_NOTE = {"unggahan user": "Foto: unggahan user.", "pustaka foto": "Foto: pu
               "visual merchandiser": "Foto: crop rak Visual Merchandiser (tervalidasi / confidence tinggi)."}
 
 
-def _product_cards(ds: dict[str, Any], images: dict[str, bytes | None], pa: str) -> list[dict]:
+def _product_cards(ds: dict[str, Any], images: dict[str, bytes | None], pa: str,
+                   market: dict[str, dict] | None = None) -> list[dict]:
     from .product_images import key
 
-    cards = []
+    cards, market = [], market or {}
     for h in highlight_products(ds):
+        mk = market.get(key(h["brand"], h["series"]))
         got = images.get(key(h["brand"], h["series"]))
         photo, src = got if isinstance(got, tuple) else (got, "")
         pr = h.get("price") or {}
@@ -350,34 +357,61 @@ def _product_cards(ds: dict[str, Any], images: dict[str, bytes | None], pa: str)
         body += ("Jalur masuk: validasi demand & kecocokan teknis, uji program rak/availability di SR dengan exposure "
                  "terbesar, lalu bandingkan koridor harga sebelum keputusan." if h["white_space"] else
                  "Gunakan sebagai benchmark harga & eksekusi rak untuk produk PTPL di kategori yang sama.")
+        kpis = [[num(h["carry"]), "Outlet carry"], [av(h["av"]), "AV score"],
+                [rpl(pr.get("hj")) if pr else "—", "Harga jual/L survei"]]
+        if mk:
+            kpis.append([rpl(mk["harga_l"]), "Harga/L marketplace"])
         cards.append({"seg": f"{SEG_FULL.get(h['segmen'], h['segmen'])} · {h['kind']}",
                       "title": f"{h['brand']} · {h['series']} ({h['label']})",
                       "image": photo,
-                      "kpis": [[num(h["carry"]), "Outlet carry"], [av(h["av"]), "AV score"],
-                               [rpl(pr.get("hj")) if pr else "—", "Harga jual/L survei"]],
+                      "kpis": kpis,
                       "body": body,
                       "source": (f"Harga: rata-rata Survei Harga Retail {pa} ({num(pr['n'])} sampel), per liter."
                                  if pr else "Harga survei untuk produk ini belum tersedia; tidak diisi asumsi.")
+                      + (f" Harga marketplace: median {num(mk['n'])} listing per liter"
+                         f"{' (' + mk['platform'] + ')' if mk.get('platform') else ''}, {mk.get('sumber') or 'data user'}."
+                         if mk else "")
                       + (" " + PHOTO_NOTE[src] if photo and src in PHOTO_NOTE else "")})
     return cards
 
 
 def build_pages(ds: dict[str, Any], narr: dict[str, Any], scope: str = "Nasional (SR1–SR7)",
-                images: dict[str, bytes | None] | None = None) -> list[dict[str, Any]]:
+                images: dict[str, bytes | None] | None = None, market: dict[str, dict] | None = None,
+                extra: list[dict] | None = None) -> list[dict[str, Any]]:
+    """Halaman V7. market = harga marketplace per produk sorotan (opsional); extra = bagian "Analisis Tambahan"
+    (permintaan di luar template, berdiri sendiri) yang disisipkan sebelum halaman penutup."""
     images = images or {}
     pa, pb, has_b = ds["period"]["a"], ds["period"]["b"], ds["has_b"]
     ctx = {"pa": pa, "pb": pb, "has_b": has_b, "cmp": f"{pb} → {pa}" if has_b else pa, "src": ds.get("source_label"),
-           "scope": scope, "images": images,
-           "common": {"tag": TAG, "right": f"{pb} vs {pa} · {scope}" if has_b else f"{pa} · {scope}",
-                      "source": ds.get("source_label"), "draft": False},
+           "scope": scope, "images": images, "market": market or {},
+           "common": page_common(ds, scope),
            "segs": [s for s in ("MCO", "PCO", "COMMERCIAL") if any(x["segmen"] == s for x in ds.get("categories", []))]}
     pages: list[dict] = []
     for part in (_p_intro, _p_clevel, _p_brand, _p_sales):
         pages += part(ds, narr, ctx)
+    pages += extra or []
     pages.append({"layout": "closing", "kicker": "MARKETING INTELLIGENCE & RESEARCH · PTPL", "title": "Terima Kasih",
                   "sub": "Akhir presentasi",
                   "foot": f"Competitive Battlefield: Review on Planogram & Price Competitiveness, {pa}"})
+    footer = footer_text(pa)
+    for p in pages:   # gaya V7 di semua halaman: tema, footer MIR, tanpa tag gaya PTPL
+        p.update({"theme": THEME, "footer": footer})
+        p.pop("tag", None)
     return pages
+
+
+def page_common(ds: dict[str, Any], scope: str = "Nasional (SR1–SR7)") -> dict[str, Any]:
+    """Kepala halaman bersama (kanan atas, sumber) — juga dipakai bagian Analisis Tambahan."""
+    pa, pb = ds["period"]["a"], ds["period"]["b"]
+    return {"tag": TAG, "right": f"{pb} vs {pa} · {scope}" if ds["has_b"] else f"{pa} · {scope}",
+            "source": ds.get("source_label"), "draft": False}
+
+
+def footer_text(period_label: str) -> str:
+    import re
+
+    yr = re.search(r"(20\d\d)", str(period_label or ""))
+    return f"Marketing Intelligence & Research — PTPL{' ' + yr.group(1) if yr else ''}   |   {FOOTER_LABEL}"
 
 
 # --------------------------------------------------------------------------
@@ -522,7 +556,7 @@ def _p_clevel(ds, narr, x) -> list[dict]:  # noqa: C901
            "yUnit": "", "xLine": xs[len(xs) // 2] if xs else 0, "yLine": 1.5,
            "quadrants": ["BESAR + EKSEKUSI KUAT", "KECIL + EKSEKUSI KUAT", "KECIL + EKSEKUSI LEMAH", "BESAR + EKSEKUSI LEMAH"],
            "points": [{"label": k["label"][:22], "x": k["comp_exposure"], "y": k["av"], "size": k["comp_exposure"],
-                       "color": "#B58012"} for k in wsl[:10] if k["av"] is not None]}
+                       "color": SEG_COLOR.get(k.get("segmen"), "#5483A0")} for k in wsl[:10] if k["av"] is not None]}
 
     def pill(i, k):
         if i < 2:
@@ -586,7 +620,7 @@ def _p_clevel(ds, narr, x) -> list[dict]:  # noqa: C901
                "xUnit": "", "yUnit": "", "xLine": 50, "yLine": 50,
                "quadrants": ["INVESTASI / PERLUAS", "PERBAIKI LALU INVESTASI", "EFISIENSI / PANTAU", "PERTAHANKAN / SELEKTIF"],
                "points": [{"label": r["label"][:22], "x": r["position"], "y": r["attractiveness"], "size": r["ptpl_carry"],
-                           "color": {"P1": "#DC2626", "P2": "#D97706", "P3": "#1D4ED8"}.get(r["band"], "#15803D")}
+                           "color": BAND_COLOR.get(r["band"], BAND_COLOR["P4"])}
                           for r in pts]}
         quad = {"INVESTASI / PERLUAS": [], "PERBAIKI LALU INVESTASI": [], "PERTAHANKAN / SELEKTIF": [],
                 "EFISIENSI / PANTAU": []}
@@ -674,7 +708,8 @@ def _p_brand(ds, narr, x) -> list[dict]:  # noqa: C901
 
         dmap = {k["label"]: k["delta_pct"] for k in cats}
         hb = {"type": "hbar", "labels": [k["label"] for k in wsl[:10]], "unit": "",
-              "series": [{"name": f"Exposure kompetitor {pa}", "data": [k["comp_exposure"] for k in wsl[:10]]}]}
+              "series": [{"name": f"Exposure kompetitor {pa}", "data": [k["comp_exposure"] for k in wsl[:10]],
+                          "color": "#6D93AE"}]}
         t1 = [{"cells": [{"t": k["label"], "cls": "nm"}, num(k["comp_exposure"]), av(k["av"]),
                          delta_cell(dmap.get(k["label"]), pct),
                          {"t": sig(k["comp_exposure"]),
@@ -700,7 +735,7 @@ def _p_brand(ds, narr, x) -> list[dict]:  # noqa: C901
                                                           "rekomendasi peluncuran."}]})
 
     # P06B bukti + foto SKU produk sorotan
-    prods = _product_cards(ds, x["images"], pa)
+    prods = _product_cards(ds, x["images"], pa, x.get("market"))
     if prods:
         opp = [{"label": k["label"], "value": num(k["comp_exposure"]), "mono": f"exposure · AV {av(k['av'])}",
                 "desc": f"Leader {k['brand']} · {k['series']}", "tone": "kr" if i == 0 else "kw"} for i, k in enumerate(wsl[:4])]
@@ -715,7 +750,9 @@ def _p_brand(ds, narr, x) -> list[dict]:  # noqa: C901
                                        "body": "Market size, vehicle parc, kecocokan teknis, harga yang berlaku, economics "
                                                "outlet, konsentrasi kompetitor, dan strategic fit."}]),
                           {"type": "note", "text": "Kartu menampilkan produk yang di-highlight, bukan pasangan SKU satu-per-satu "
-                                                   "untuk semua white space. Harga = survei outlet per liter (bukan marketplace)."}]})
+                                                   "untuk semua white space. Harga = survei outlet per liter"
+                                                   + ("; harga marketplace = median listing dari data user."
+                                                      if x.get("market") else " (bukan marketplace).")}]})
 
     # P07–P09 per segmen
     for no, sg in zip(("P07", "P08", "P09"), segs):
@@ -725,7 +762,8 @@ def _p_brand(ds, narr, x) -> list[dict]:  # noqa: C901
     th = ds.get("threats", [])[:10]
     conv = ds.get("conversion", [])
     tb = {"type": "hbar", "labels": [f"{t['brand']} {t['series']}"[:30] for t in th], "unit": "%",
-          "series": [{"name": f"Pertumbuhan outlet {cmp_txt}", "data": [t["growth_pct"] for t in th]}]}
+          "series": [{"name": f"Pertumbuhan outlet {cmp_txt}", "data": [t["growth_pct"] for t in th],
+                      "color": "#6F9C83"}]}
 
     def mrow(t):
         return {"cells": [{"t": f"{t['brand']} · {t['series']}", "cls": "nm"}, seg(t["segmen"]), t["kimap"],
@@ -805,7 +843,7 @@ def _segment_pages(ds, x, no, sg, pairs, prios) -> list[dict]:
         ms = {"type": "matrix", "xTitle": "Posisi kompetitif", "yTitle": "Daya tarik battlefield", "xUnit": "", "yUnit": "",
               "xLine": 50, "yLine": 50, "quadrants": ["INVESTASI / SCALE", "PERBAIKI LALU INVESTASI", "PANTAU", "PERTAHANKAN"],
               "points": [{"label": f"{r['usage'].title()} {r['viscosity']}", "x": r["position"], "y": r["attractiveness"],
-                          "size": r["ptpl_carry"], "color": "#0C1E3C"} for r in pts]}
+                          "size": r["ptpl_carry"], "color": SEG_COLOR.get(sg, "#5483A0")} for r in pts]}
         mrows = [{"cells": [{"t": f"{r['usage'].title()} · {r['viscosity']}", "cls": "nm"}, idx(r["attractiveness"]),
                             idx(r["idx_price"]), idx(r["idx_eco"]), idx(r["idx_plan"]), idx(r["position"]),
                             {"t": f"{r['band']} · {idx(r['priority'])}", "cls": BAND_CLS.get(r["band"], "")}, r["reading"]]}
@@ -836,7 +874,8 @@ def _p_sales(ds, narr, x) -> list[dict]:
     regs = ds.get("regions", [])
     segs5 = ["MCO", "PCO", "COMMERCIAL"]
     rs = {"type": "stack", "labels": [r["sr"] for r in regs],
-          "series": [{"name": seg(s_), "data": [r["double_weakness"].get(s_, 0) for r in regs]} for s_ in segs5
+          "series": [{"name": seg(s_), "data": [r["double_weakness"].get(s_, 0) for r in regs],
+                      "color": SEG_COLOR[s_]} for s_ in segs5
                      if any(r["double_weakness"].get(s_, 0) for r in regs)]}
     has_dw = any(r["dw_total"] for r in regs)
     rrows = [{"cells": [{"t": "", "dot": "d-r" if r["dw_total"] >= 5 else "d-w" if r["dw_total"] else "d-g"},

@@ -147,23 +147,63 @@ class ToolRoutingTest(unittest.TestCase):
         for p in self.patches:
             p.stop()
 
-    def test_modifikasi_goes_to_template_mod(self):
+    def test_modifikasi_keeps_v7_and_adds_standalone_section(self):
+        # Jason 18 Des: template V7 tetap utuh; kebutuhan di luar template = bagian terpisah di akhir laporan
         from library_agent.tools.report_tools import generate_battlefield_report
-        with mock.patch.object(TM, "render", return_value={"status": "ok", "message": "jadi"}) as r:
-            res = generate_battlefield_report(tool_context=ctx("r1"), period="2026-Q4", compare_period="2026-Q1",
-                                              output_format="html", modifikasi=MODS)
-        self.assertEqual(res["status"], "ok")
-        args = r.call_args[0]
-        self.assertEqual((args[1], args[3]), ("battlefield", MODS))
-        self.assertIs(args[2], self.ds)
+        p0 = next(p for p in self.ds["pairs"] if p.get("hj_ptpl"))
+        plan = {"halaman": [{"judul": "Keunggulan harga per KIMAP", "sub": "dari data battlefield", "blok": [
+            {"type": "chart", "kind": "hbar", "judul": "Harga/L PTPL", "labels": [p0["kimap"]],
+             "series": [{"name": "PTPL", "data": [p0["hj_ptpl"]]}], "unit": "Rp"},
+            {"type": "insights", "items": [{"label": "TEMUAN", "title": "Ringkas", "body": "Tanpa angka baru."}]}]}],
+            "belum_tersedia": ["KLine CAGR butuh data sell-out per KLine"]}
+        html = {}
+        real = __import__("library_agent.ptpl_design", fromlist=["x"]).render_html
 
-    def test_failed_modification_falls_back_to_standard_template_politely(self):
-        from library_agent.tools.report_tools import generate_battlefield_report
-        with mock.patch.object(TM, "render", return_value=None):
-            res = generate_battlefield_report(tool_context=ctx("r2"), output_format="html", modifikasi=MODS)
+        def keep(pages, title, *a):
+            html["pages"] = pages
+            return real(pages, title, *a)
+        with mock.patch.object(TM, "render") as r, \
+                mock.patch("library_agent.visual_report.planner._call_model", return_value=json.dumps(plan)), \
+                mock.patch("library_agent.ptpl_design.render_html", side_effect=keep):
+            res = generate_battlefield_report(tool_context=ctx("r1"), period="2026-Q4", compare_period="2026-Q1",
+                                              output_format="html", modifikasi=MODS, sumber_foto="otomatis",
+                                              harga_marketplace="survei")
+        r.assert_not_called()                                  # tidak lagi lewat perencana visual generik
         self.assertEqual(res["status"], "ok")
-        self.assertIn("versi template baku", res["message"])
+        self.assertEqual(res["halaman_tambahan"], 1)
+        self.assertIn("Analisis Tambahan", res["message"])
+        self.assertIn("KLine CAGR", res["message"])
+        pages = html["pages"]
+        self.assertEqual(pages[-1]["layout"], "closing")
+        self.assertEqual(pages[-3].get("layout"), "divider")
+        self.assertEqual(pages[-2]["kicker"], "04 · ANALISIS TAMBAHAN")
+        self.assertTrue(all(p.get("theme") == "v7" for p in pages))
+        self.assertTrue(any(p.get("kicker", "").startswith("P03A") for p in pages))   # V7 tetap utuh
+
+    def test_failed_extra_section_falls_back_to_standard_v7_politely(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        with mock.patch("library_agent.visual_report.planner._call_model", return_value=None):
+            res = generate_battlefield_report(tool_context=ctx("r2"), output_format="html", modifikasi=MODS,
+                                              sumber_foto="otomatis", harga_marketplace="survei")
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["halaman_tambahan"], 0)
+        self.assertIn("struktur baku V7", res["message"])
         self.assertNotIn("error", res["message"].lower().replace("jangan menyebut error", ""))
+
+    def test_extra_data_source_is_pulled_and_given_to_model(self):
+        from library_agent.tools import report_tools as RT
+        seen = []
+        with mock.patch.object(RT, "_gather_source", return_value={"status": "ok", "label": "Sell-out",
+                                                                   "data_text": "KLine A volume 1234.5"}) as g, \
+                mock.patch("library_agent.visual_report.planner._call_model",
+                           side_effect=lambda prompt, *a, **k: seen.append(prompt)):
+            RT.generate_battlefield_report(tool_context=ctx("r4"), output_format="html", modifikasi="tambahkan KLine CAGR",
+                                           sumber_foto="otomatis", harga_marketplace="survei",
+                                           data_tambahan="sellout", pertanyaan_tambahan="volume per KLine; mix SO")
+        self.assertEqual(g.call_args[0][2], "sellout")
+        self.assertEqual(g.call_args[0][3], ["volume per KLine", "mix SO"])
+        self.assertIn("KLine A volume 1234.5", seen[0])
+        self.assertIn("disajikan berdampingan", seen[0])
 
     def test_without_modifikasi_standard_template_unchanged(self):
         from library_agent.tools.report_tools import generate_battlefield_report
@@ -171,12 +211,14 @@ class ToolRoutingTest(unittest.TestCase):
                 mock.patch("library_agent.product_images.lookup", return_value=(None, "")) as lk:
             ask = generate_battlefield_report(tool_context=ctx("r3"), output_format="html")
             lk.assert_not_called()
-            res = generate_battlefield_report(tool_context=ctx("r3"), output_format="html", sumber_foto="otomatis")
+            res = generate_battlefield_report(tool_context=ctx("r3"), output_format="html", sumber_foto="otomatis",
+                                              harga_marketplace="survei")
         r.assert_not_called()
         # panggilan pertama: klarifikasi foto produk sorotan ke user (bukan langsung membuat laporan)
         self.assertEqual(ask["status"], "needs_input")
         self.assertTrue(ask["produk_sorotan"])
         self.assertIn("unggah", ask["message"])
+        self.assertIn("HARGA MARKETPLACE", ask["message"])       # ditanyakan sekaligus dengan foto
         self.assertEqual(res["status"], "ok")
         self.assertTrue(lk.called)  # user menyerahkan ke ADK -> dicari otomatis
         self.assertNotIn("modifikasi", res["message"])

@@ -25,11 +25,13 @@ Halaman khusus (tanpa header/blok): {"layout": "cover"|"divider"|"closing", "kic
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import html as _html
 import io
 import json
 import os
+import threading
 from typing import Any
 
 ASSET_DIR = os.path.join(os.path.dirname(__file__), "report_assets")
@@ -55,6 +57,117 @@ DOT = {"d-g": GREEN2, "d-w": WARN2, "d-r": RED2, "d-n": GRAY2}
 CHART_PT = {"lg": 157.5, "sm": 82.5, "xl": 210.0, "": 112.5}   # tinggi grafik (pt) = tinggi CSS px × 0,75
 GRID_RATIO = {"g2": [1, 1], "g3": [1, 1, 1], "g4": [1, 1, 1, 1], "g5": [1] * 5, "g-6040": [0.6, 0.4],
               "g-4060": [0.4, 0.6]}
+SHOW_LOGO = True
+# Warna halaman khusus (cover/divider/penutup) untuk PDF/PPTX
+SPECIAL = {"bg": NAVY, "kicker": "#FDE68A", "title": "#FFFFFF", "sub_cover": "#FDE68A", "sub": "#CBD5E1",
+           "meta_bg": NAVY2, "meta_line": None, "meta_top": GOLD2, "meta_title": "#FFFFFF", "meta_body": "#CBD5E1",
+           "foot": "#94A3B8"}
+EXTRA_CSS = ""
+
+# --------------------------------------------------------------------------
+# Tema. "ptpl" = design system PTPL (default, semua template). "v7" = gaya laporan MIR "Competitive Battlefield
+# FINAL REVIEW V7" milik klien (biru-abu lembut, Arial, cover terang, tanpa blok logo) — dipakai template Battlefield.
+# Halaman memilih tema lewat kunci "theme" (dan "footer" untuk teks footer kanan).
+# --------------------------------------------------------------------------
+V7_CSS = """<style id="tema-v7">
+:root{--navy:#163b59;--navy2:#275779;--navy3:#5483a0;--gold:#6a7b89;--gold2:#5c83a3;--goldbg:#fbf6ea;--goldb:#ecd9ae;
+--red:#a94c45;--red2:#c95e55;--redbg:#fbf2f1;--redb:#f0cfcb;--green:#47785e;--green2:#5b9276;--greenbg:#f2f8f4;
+--greenb:#c9e0d2;--warn:#9a712e;--warn2:#c49343;--warnbg:#fcf8ef;--blue:#456d8a;--bluebg:#f2f6f9;--blueb:#cfdde8;
+--gray:#6a7884;--gray2:#9aa8b1;--border:#d9e2e8;--border2:#cbd8e1;--bg2:#f7f9fa;--bg3:#e8f0f5;--text:#172535;--text3:#536775}
+body{font-family:Arial,Helvetica,sans-serif;background:#dfe5ea;color:#172535}
+.page{padding:9mm 11mm 10mm}
+.hdr{border-bottom:1px solid #dce3e8;padding-bottom:5px}.logo{display:none}.tag{display:none}
+.kicker{font-size:7.5px;letter-spacing:1.25px;color:#6a7b89;font-weight:700}
+.hdr-title{font-size:19px;font-weight:700;color:#163b59;line-height:1.1;margin:2px 0 3px}
+.hdr-sub{font-size:7.6px;color:#667784;font-weight:400}.hdr-r{font-family:Arial,Helvetica,sans-serif;color:#87929c}
+h2.sec{font-size:11px;font-weight:700;letter-spacing:0;text-transform:none;color:#275779;border-bottom:none;margin:6px 0 3px}
+h2.sec .acc{color:#6a7b89;font-weight:400}h3.sub{color:#275779}
+.kpi{background:#f7f9fa;border:1px solid #d9e2e8;border-top:4px solid #6d93ae;border-radius:3px}
+.kpi.kg{border-top-color:#72a28b}.kpi.kw{border-top-color:#d2a75c}.kpi.kr{border-top-color:#c96b63}.kpi.kb{border-top-color:#668ead}
+.kpi-lbl{font-size:6.8px;color:#73818c;letter-spacing:.3px}.kpi-val{font-size:17px;font-weight:800;color:#204f70}
+.kpi-mono{font-family:Arial,Helvetica,sans-serif;color:#6a7884;font-weight:700}.kpi-desc{font-size:6.7px;color:#6a7884}
+table.gt{font-size:6.55px}.gt th{background:#e8f0f5;color:#244b67;text-transform:none;font-size:6.5px;border-bottom:1px solid #cbd8e1}
+.gt td{font-family:Arial,Helvetica,sans-serif;font-size:6.8px;border-bottom:1px solid #e6eaed;color:#33475a}
+.gt tr:nth-child(even) td{background:#fafcfd}.gt td.nm{font-family:Arial,Helvetica,sans-serif;color:#284e69}
+.gt tr.seg td{background:#275779}.gt tr.hl td{background:#fcf8ef}.gt tr.ptpl td{background:#eef5f8}
+.h1c{background:#eef2f4!important}.h2c{background:#e5f2e9!important;color:#276b45}.h3c{background:#fbf0da!important;color:#8e6b29}
+.h4c{background:#f8ebcf!important;color:#916c27}.h5c{background:#f6e1df!important;color:#a5453f}
+.ins{background:#f4f7f9;border:1px solid #dbe4e9;border-left:4px solid #6d93ae}
+.ins.ig{background:#f3f8f5;border-left-color:#72a28b}.ins.ir{background:#fbf4f3;border-left-color:#c96b63}
+.ins.iw{background:#fcf8ef;border-left-color:#d2a75c}.ins.ib{background:#f4f8fb;border-left-color:#668ead}
+.ins-title{color:#245779}.card{background:#fbfcfd;border:1px solid #d9e2e8;border-left:3px solid #6d93ae;border-radius:3px}
+.card h4{color:#234c68}.card img{height:28mm!important;border-color:#edf1f3!important}
+.chart{border-color:#d9e3e8;background:#f7fafb}.note{color:#71808c}
+.footer{border-top:1px solid #dce3e8;color:#87929c;font-size:6.2px}
+.cover-page{background:linear-gradient(135deg,#f7fafc 0%,#e6eef3 60%,#dce7ee 100%);padding:17mm 18mm;justify-content:center}
+.cover-page .cover-eyebrow{font-size:10px;letter-spacing:2px;color:#6c8190;font-weight:700;margin-bottom:12mm}
+.cover-page h1{font-size:34px;line-height:1.08;max-width:230mm;color:#143c5a;margin:0 0 8mm;font-weight:700}
+.cover-page .cover-subline{font-size:15px;line-height:1.35;color:#607889;max-width:210mm}
+.cover-page .cover-meta{margin-top:22mm;display:grid;grid-template-columns:repeat(3,1fr);gap:6mm;max-width:240mm}
+.cover-page .cover-meta div{background:rgba(255,255,255,.88);border:1px solid #d7e1e8;padding:7mm;font-size:9px;line-height:1.35;color:#4d6576}
+.cover-page .cover-meta b{display:block;font-size:10px;color:#285a7d;margin-bottom:3mm}
+.stakeholder-divider{background:linear-gradient(135deg,#f8fafb,#e7eff4);padding:20mm 18mm;justify-content:center}
+.stakeholder-divider .divider-kicker{font-size:9px;letter-spacing:2px;color:#718593;font-weight:700;margin-bottom:8mm}
+.stakeholder-divider h1{font-size:32px;line-height:1.05;max-width:235mm;margin:0 0 7mm;color:#163b59;font-weight:700}
+.stakeholder-divider p{font-size:12px;line-height:1.45;max-width:210mm;color:#5a7181}
+.stakeholder-divider .divider-line{width:60mm;height:4px;background:#5483a0;margin:8mm 0}
+.stakeholder-divider .divider-foot{font-size:8px;color:#7b8b96;margin-top:20mm}
+.closing-page{background:linear-gradient(135deg,#f7fafc 0%,#e6eef3 60%,#dce7ee 100%);padding:18mm;justify-content:center;
+align-items:center;text-align:center}
+.closing-page .closing-eyebrow{font-size:10px;letter-spacing:2.4px;color:#718593;font-weight:700;margin-bottom:12mm}
+.closing-page h1{font-size:38px;line-height:1.05;color:#143c5a;margin:0 0 5mm;font-weight:700}
+.closing-page .closing-subtitle{font-size:17px;letter-spacing:.5px;color:#607889}
+.closing-page .closing-rule{width:42mm;height:3px;background:#6b8d77;margin:9mm auto 0}
+.closing-page .closing-foot{position:absolute;bottom:19mm;left:0;right:0;font-size:9px;line-height:1.6;color:#607889}
+.cover-page .footer,.stakeholder-divider .footer{position:absolute;left:11mm;right:11mm;bottom:4mm}
+@media print{.cover-page,.stakeholder-divider,.closing-page{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style>"""
+THEMES: dict[str, dict[str, Any]] = {
+    "v7": {
+        "NAVY": "#163B59", "NAVY2": "#275779", "NAVY3": "#5483A0", "GOLD": "#6A7B89", "GOLD2": "#5C83A3",
+        "RED2": "#C95E55", "GREEN2": "#5B9276", "WARN2": "#C49343", "BLUE": "#5C83A3",
+        "GRAY": "#6A7884", "GRAY2": "#9AA8B1", "BORDER": "#D9E2E8", "BG2": "#F7F9FA", "BG3": "#E8F0F5", "TEXT3": "#536775",
+        "SERIES": ["#5483A0", "#D9B36C", "#93B5A1", "#C96B63", "#B99BBF", "#6D93AE", "#C49343", "#9AA8B1"],
+        "KPI_TOP": {"kg": "#72A28B", "kw": "#D2A75C", "kr": "#C96B63", "kb": "#668EAD", "": "#6D93AE"},
+        "INS_LEFT": {"ig": ("#72A28B", "#F3F8F5"), "ir": ("#C96B63", "#FBF4F3"), "iw": ("#D2A75C", "#FCF8EF"),
+                     "ib": ("#668EAD", "#F4F8FB"), "": ("#6D93AE", "#F4F7F9")},
+        "BADGE": {"b-g": ("#E7F2EB", "#47785E"), "b-w": ("#FBF0DA", "#9A712E"), "b-r": ("#F7E7E5", "#A94C45"),
+                  "b-b": ("#E8F0F6", "#456D8A"), "b-n": ("#E8F0F5", "#275779")},
+        "CELL_FG": {"up": "#2F7D50", "pos": "#2F7D50", "dn": "#B64B45", "neg": "#B64B45", "fl": "#6A7884"},
+        "CELL_BG": {"h1c": "#EEF2F4", "h2c": "#E5F2E9", "h3c": "#FBF0DA", "h4c": "#F8EBCF", "h5c": "#F6E1DF"},
+        "ROW_BG": {"hl": "#FCF8EF", "ptpl": "#EEF5F8", "seg": "#275779"},
+        "DOT": {"d-g": "#5B9276", "d-w": "#C49343", "d-r": "#C95E55", "d-n": "#9AA8B1"},
+        "SHOW_LOGO": False,
+        "SPECIAL": {"bg": "#EAF0F4", "kicker": "#6C8190", "title": "#143C5A", "sub_cover": "#607889", "sub": "#5A7181",
+                    "meta_bg": "#FFFFFF", "meta_line": "#D7E1E8", "meta_top": "#5483A0", "meta_title": "#285A7D",
+                    "meta_body": "#4D6576", "foot": "#7B8B96"},
+        "EXTRA_CSS": V7_CSS,
+    },
+}
+_THEME_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def use_theme(name: str | None):
+    """Pakai tema selama render. Global modul ditukar sementara di bawah kunci, jadi render paralel (laporan
+    sekaligus) tidak saling bocor warna; tema tak dikenal = default PTPL."""
+    over = THEMES.get(name or "") or {}
+    with _THEME_LOCK:
+        g = globals()
+        saved = {k: g[k] for k in over}
+        try:
+            g.update(over)
+            yield
+        finally:
+            g.update(saved)
+
+
+def _theme_of(pages: list[dict]) -> str:
+    return next((p["theme"] for p in pages if p.get("theme")), "")
+
+
+def _footer(p: dict) -> str:
+    return str(p.get("footer") or COMPANY_FOOTER)
 
 
 # ==========================================================================
@@ -74,6 +187,8 @@ def wrap(body_html: str, title: str, approved_label: str = "") -> str:
     doc = design_system().replace("JUDUL_LAPORAN", _html.escape(title or "Laporan PTPL"), 1)
     if approved_label:
         doc = doc.replace("<body>", f'<body class="final" data-approved="{_html.escape(approved_label)}">', 1)
+    if EXTRA_CSS:
+        doc = doc.replace("</head>", EXTRA_CSS + "</head>", 1)
     return doc.replace("ISI_LAPORAN_HTML", body_html, 1)
 
 
@@ -177,7 +292,26 @@ def _products_html(items: list[dict]) -> str:
     return f'<div class="grid g{min(max(len(items), 2), 4)}">{"".join(cards)}</div>'
 
 
+def _special_v7(p: dict) -> str:
+    lay, foot = p.get("layout"), f'<div class="footer"><span>{_e(_footer(p))}</span></div>'
+    if lay == "cover":
+        meta = "".join(f'<div><b>{_e(m.get("title"))}</b>{_e(m.get("body"))}</div>' for m in p.get("meta") or [])
+        return (f'<section class="page cover-page"><div class="cover-eyebrow">{_e(p.get("kicker"))}</div>'
+                f'<h1>{_e(p.get("title"))}</h1><div class="cover-subline">{_e(p.get("sub"))}</div>'
+                f'<div class="cover-meta">{meta}</div>{foot}</section>')
+    if lay == "closing":
+        return (f'<section class="page closing-page"><div class="closing-eyebrow">{_e(p.get("kicker"))}</div>'
+                f'<h1>{_e(p.get("title"))}</h1><p class="closing-subtitle">{_e(p.get("sub") or p.get("body"))}</p>'
+                f'<div class="closing-rule"></div><div class="closing-foot">{_e(p.get("foot"))}<br>{_e(_footer(p))}'
+                f'</div></section>')
+    return (f'<section class="page stakeholder-divider"><div class="divider-kicker">{_e(p.get("kicker"))}</div>'
+            f'<h1>{_e(p.get("title"))}</h1><div class="divider-line"></div><p>{_e(p.get("body") or p.get("sub"))}</p>'
+            f'<div class="divider-foot">{_e(p.get("foot"))}</div>{foot}</section>')
+
+
 def _special_html(p: dict) -> str:
+    if p.get("theme") == "v7":
+        return _special_v7(p)
     lay = p.get("layout")
     if lay == "cover":
         meta = "".join(f'<div style="background:rgba(255,255,255,.08);border-top-color:#FDE68A"><b style="color:#fff">'
@@ -205,12 +339,13 @@ def page_html(p: dict) -> str:
             f'<div class="hdr-r">{_e(p.get("right"))}{draft}</div></div>')
     body = "".join(_block_html(b) for b in p.get("blocks") or [])
     foot = (f'<div class="footer"><span>Sumber: {_e(p.get("source"))}</span>'
-            f'<span>{COMPANY_FOOTER}</span></div>')
+            f'<span>{_e(_footer(p))}</span></div>')
     return f'<section class="page">{head}{body}{foot}</section>'
 
 
 def render_html(pages: list[dict], title: str, approved_label: str = "") -> bytes:
-    return wrap("\n".join(page_html(p) for p in pages), title, approved_label).encode("utf-8")
+    with use_theme(_theme_of(pages)):
+        return wrap("\n".join(page_html(p) for p in pages), title, approved_label).encode("utf-8")
 
 
 # ==========================================================================
@@ -428,6 +563,11 @@ def _draw(ax, kind: str, o: dict, unit: str) -> bool:  # noqa: C901
 # PDF (reportlab)
 # ==========================================================================
 def render_pdf(pages: list[dict], title: str, approved_label: str = "") -> bytes:
+    with use_theme(_theme_of(pages)):
+        return _render_pdf(pages, title, approved_label)
+
+
+def _render_pdf(pages: list[dict], title: str, approved_label: str = "") -> bytes:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
@@ -465,7 +605,7 @@ def _pdf_special(c, p, W, H, mx, fonts) -> None:
 
     reg, bold, _ = fonts
     lay = p.get("layout")
-    c.setFillColor(_hex(NAVY))
+    c.setFillColor(_hex(SPECIAL["bg"]))
     c.rect(0, 0, W, H, stroke=0, fill=1)
     center = lay == "closing"
     x = W / 2 if center else mx + 30
@@ -479,7 +619,7 @@ def _pdf_special(c, p, W, H, mx, fonts) -> None:
             yy -= size * 1.25
         return yy
 
-    if lay == "cover":
+    if lay == "cover" and SHOW_LOGO:
         c.setFillColor(_hex("#FFFFFF"))
         c.rect(x, y + 30, 92, 28, stroke=0, fill=1)
         c.setFillColor(_hex(NAVY))
@@ -487,29 +627,35 @@ def _pdf_special(c, p, W, H, mx, fonts) -> None:
         c.drawString(x + 6, y + 45, "PERTAMINA")
         c.setFont(reg, 5.5)
         c.drawString(x + 6, y + 36, "LUBRICANTS")
-    y = draw(str(p.get("kicker", "")).upper(), bold, 8, "#FDE68A", y)
-    y = draw(p.get("title"), bold, 24 if lay == "cover" else 22, "#FFFFFF", y - 22, W * 0.75)
-    y = draw(p.get("sub") or p.get("body"), reg, 10.5, "#FDE68A" if lay == "cover" else "#CBD5E1", y - 4, W * 0.7)
+    y = draw(str(p.get("kicker", "")).upper(), bold, 8, SPECIAL["kicker"], y)
+    y = draw(p.get("title"), bold, 24 if lay == "cover" else 22, SPECIAL["title"], y - 22, W * 0.75)
+    y = draw(p.get("sub") or p.get("body"), reg, 10.5, SPECIAL["sub_cover"] if lay == "cover" else SPECIAL["sub"], y - 4,
+             W * 0.7)
     meta = p.get("meta") or []
     if meta:
         bw = (W - 2 * mx - 60 - 12 * (len(meta) - 1)) / len(meta)
         for i, m in enumerate(meta):
             bx = x + i * (bw + 12)
-            c.setFillColor(_hex(NAVY2))
-            c.rect(bx, y - 70, bw, 56, stroke=0, fill=1)
-            c.setFillColor(_hex(GOLD2))
+            c.setFillColor(_hex(SPECIAL["meta_bg"]))
+            if SPECIAL["meta_line"]:
+                c.setStrokeColor(_hex(SPECIAL["meta_line"]))
+                c.setLineWidth(0.6)
+            c.rect(bx, y - 70, bw, 56, stroke=1 if SPECIAL["meta_line"] else 0, fill=1)
+            c.setFillColor(_hex(SPECIAL["meta_top"]))
             c.rect(bx, y - 16, bw, 2, stroke=0, fill=1)
-            c.setFillColor(_hex("#FFFFFF"))
+            c.setFillColor(_hex(SPECIAL["meta_title"]))
             c.setFont(bold, 8)
             c.drawString(bx + 6, y - 28, _pdf_glyphs(str(m.get("title", "")))[:60])
             yy = y - 39
-            c.setFillColor(_hex("#CBD5E1"))
+            c.setFillColor(_hex(SPECIAL["meta_body"]))
             c.setFont(reg, 6.5)
             for ln in simpleSplit(str(m.get("body", "")), reg, 6.5, bw - 12)[:4]:
                 c.drawString(bx + 6, yy, ln)
                 yy -= 8
         y -= 80
-    draw(p.get("foot"), reg, 7, "#94A3B8", min(y - 10, 60))
+    y = draw(p.get("foot"), reg, 7, SPECIAL["foot"], min(y - 10, 60))
+    if p.get("footer"):
+        draw(p["footer"], reg, 6, SPECIAL["foot"], min(y - 4, 30))
 
 
 def _hex(col: str):
@@ -521,14 +667,16 @@ def _hex(col: str):
 def _pdf_header(c, p, W, H, mx, my, fonts, approved_label) -> float:
     reg, bold, _ = fonts
     y = H - my
-    c.setFillColor(_hex(NAVY))
-    c.rect(mx, y - 22, 58, 20, stroke=0, fill=1)
-    c.setFillColor(_hex("#FFFFFF"))
-    c.setFont(bold, 8.5)
-    c.drawString(mx + 5, y - 11, "PERTAMINA")
-    c.setFont(reg, 4.2)
-    c.drawString(mx + 5, y - 18, "LUBRICANTS")
-    tx = mx + 66
+    tx = mx
+    if SHOW_LOGO:
+        c.setFillColor(_hex(NAVY))
+        c.rect(mx, y - 22, 58, 20, stroke=0, fill=1)
+        c.setFillColor(_hex("#FFFFFF"))
+        c.setFont(bold, 8.5)
+        c.drawString(mx + 5, y - 11, "PERTAMINA")
+        c.setFont(reg, 4.2)
+        c.drawString(mx + 5, y - 18, "LUBRICANTS")
+        tx = mx + 66
     c.setFillColor(_hex(GOLD2))
     c.setFont(bold, 5.2)
     c.drawString(tx, y - 6, str(p.get("kicker", "")).upper())
@@ -553,8 +701,8 @@ def _pdf_header(c, p, W, H, mx, my, fonts, approved_label) -> float:
         c.setFillColor(_hex(GREEN2 if approved_label else RED2))
         c.setFont(bold, 5.2)
         c.drawRightString(W - mx, y - 18, approved_label or DRAFT_LABEL)
-    c.setStrokeColor(_hex(NAVY))
-    c.setLineWidth(1.5)
+    c.setStrokeColor(_hex(NAVY if SHOW_LOGO else BORDER))
+    c.setLineWidth(1.5 if SHOW_LOGO else 0.8)
     c.line(mx, y - 28, W - mx, y - 28)
     return y - 31
 
@@ -567,7 +715,7 @@ def _pdf_footer(c, p, W, mx, my, fonts):
     c.setFillColor(_hex(GRAY))
     c.setFont(reg, 4.8)
     c.drawString(mx, my + 3, f"Sumber: {p.get('source', '')}"[:160])
-    c.drawRightString(W - mx, my + 3, COMPANY_FOOTER)
+    c.drawRightString(W - mx, my + 3, _pdf_glyphs(_footer(p)))
 
 
 def _para(text, font, size, color=TEXT3, leading=None, align=0):
@@ -773,6 +921,11 @@ def _flow(b: dict, width: float, fonts) -> list:  # noqa: C901
 # PPTX (python-pptx) — satu slide per halaman, ukuran A4 landscape
 # ==========================================================================
 def render_pptx(pages: list[dict], title: str, approved_label: str = "") -> bytes:
+    with use_theme(_theme_of(pages)):
+        return _render_pptx(pages, title, approved_label)
+
+
+def _render_pptx(pages: list[dict], title: str, approved_label: str = "") -> bytes:
     from pptx import Presentation
     from pptx.util import Pt
 
@@ -847,28 +1000,30 @@ def _text(s, x, y, w, h, runs, size=7, color=TEXT3, bold=False, align="l", itali
 
 def _pptx_special(s, p, W, H) -> None:
     lay = p.get("layout")
-    _box(s, 0, 0, W, H, fill=NAVY)
+    _box(s, 0, 0, W, H, fill=SPECIAL["bg"])
     center = lay == "closing"
     x, y = (60, H * (0.22 if lay == "cover" else 0.33))
     al = "c" if center else "l"
-    if lay == "cover":
+    if lay == "cover" and SHOW_LOGO:
         _box(s, x, y - 44, 92, 28, fill="#FFFFFF")
         _text(s, x + 6, y - 41, 84, 24, [("PERTAMINA", 12, NAVY, True), ("LUBRICANTS", 5.5, NAVY, False)])
-    lines = [(str(p.get("kicker", "")).upper(), 8, "#FDE68A", True), (p.get("title", ""), 24 if lay == "cover" else 22,
-                                                                     "#FFFFFF", True),
-             (p.get("sub") or p.get("body") or "", 10.5, "#FDE68A" if lay == "cover" else "#CBD5E1", False)]
+    lines = [(str(p.get("kicker", "")).upper(), 8, SPECIAL["kicker"], True),
+             (p.get("title", ""), 24 if lay == "cover" else 22, SPECIAL["title"], True),
+             (p.get("sub") or p.get("body") or "", 10.5, SPECIAL["sub_cover"] if lay == "cover" else SPECIAL["sub"], False)]
     _text(s, x, y, W - 2 * x, 150, lines, align=al)
     meta = p.get("meta") or []
     if meta:
         bw = (W - 2 * x - 12 * (len(meta) - 1)) / len(meta)
         for i, m in enumerate(meta):
             bx = x + i * (bw + 12)
-            _box(s, bx, y + 165, bw, 64, fill=NAVY2)
-            _box(s, bx, y + 165, bw, 2, fill=GOLD2)
-            _text(s, bx + 6, y + 171, bw - 12, 56, [(m.get("title", ""), 8, "#FFFFFF", True),
-                                                    (m.get("body", ""), 6.5, "#CBD5E1", False)])
+            _box(s, bx, y + 165, bw, 64, fill=SPECIAL["meta_bg"], line=SPECIAL["meta_line"])
+            _box(s, bx, y + 165, bw, 2, fill=SPECIAL["meta_top"])
+            _text(s, bx + 6, y + 171, bw - 12, 56, [(m.get("title", ""), 8, SPECIAL["meta_title"], True),
+                                                    (m.get("body", ""), 6.5, SPECIAL["meta_body"], False)])
     if p.get("foot"):
-        _text(s, x, H - 70, W - 2 * x, 30, p["foot"], size=7, color="#94A3B8", align=al)
+        _text(s, x, H - 70, W - 2 * x, 30, p["foot"], size=7, color=SPECIAL["foot"], align=al)
+    if p.get("footer"):
+        _text(s, x, H - 36, W - 2 * x, 12, p["footer"], size=6, color=SPECIAL["foot"], align=al)
 
 
 def _pptx_products(s, items: list[dict], x: float, y: float, w: float) -> float:
@@ -912,9 +1067,11 @@ def _pptx_products(s, items: list[dict], x: float, y: float, w: float) -> float:
 
 
 def _pptx_header(s, p, W, mx, my, approved_label) -> float:
-    _box(s, mx, my, 58, 20, fill=NAVY)
-    _text(s, mx + 5, my + 3, 52, 16, [("PERTAMINA", 8.5, "#FFFFFF", True), ("LUBRICANTS", 4.2, "#FFFFFF", False)])
-    tx = mx + 66
+    tx = mx
+    if SHOW_LOGO:
+        _box(s, mx, my, 58, 20, fill=NAVY)
+        _text(s, mx + 5, my + 3, 52, 16, [("PERTAMINA", 8.5, "#FFFFFF", True), ("LUBRICANTS", 4.2, "#FFFFFF", False)])
+        tx = mx + 66
     _text(s, tx, my - 1, 560, 30, [(str(p.get("kicker", "")).upper(), 5.2, GOLD2, True),
                                    (str(p.get("title", "")) + (f"   [{p['tag']}]" if p.get("tag") else ""), 10, NAVY, True),
                                    (p.get("sub", ""), 5.8, GOLD2, False)])
@@ -922,14 +1079,14 @@ def _pptx_header(s, p, W, mx, my, approved_label) -> float:
     if p.get("draft", True):
         lines.append((approved_label or DRAFT_LABEL, 5.2, GREEN2 if approved_label else RED2, True))
     _text(s, W - mx - 200, my + 2, 200, 22, lines, align="r")
-    _box(s, mx, my + 28, W - 2 * mx, 1.4, fill=NAVY)
+    _box(s, mx, my + 28, W - 2 * mx, 1.4 if SHOW_LOGO else 0.8, fill=NAVY if SHOW_LOGO else BORDER)
     return my + 34
 
 
 def _pptx_footer(s, p, W, H, mx, my):
     _box(s, mx, H - my - 10, W - 2 * mx, 0.6, fill="#CBD5E1")
     _text(s, mx, H - my - 8, 500, 8, f"Sumber: {p.get('source', '')}", size=4.8, color=GRAY)
-    _text(s, W - mx - 250, H - my - 8, 250, 8, COMPANY_FOOTER, size=4.8, color=GRAY, align="r")
+    _text(s, W - mx - 250, H - my - 8, 250, 8, _footer(p), size=4.8, color=GRAY, align="r")
 
 
 def _place(s, b: dict, x: float, y: float, w: float) -> float:  # noqa: C901

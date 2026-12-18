@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any
 
@@ -595,9 +596,12 @@ def battlefield_dataset(tool_context: ToolContext, period: str = "", compare_per
 def generate_battlefield_report(tool_context: ToolContext, period: str = "", compare_period: str = "",
                                 output_format: str = "", title: str = "", retail_file_id: str = "",
                                 planogram_file_id: str = "", focus: str = "", modifikasi: str = "",
-                                foto_produk: str = "", sumber_foto: str = "") -> dict[str, Any]:
-    """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Review on Planogram & Price Competitiveness" (struktur MIR
-    V7 ±30 halaman; bisa disesuaikan dengan catatan modifikasi user, mis. halaman tertentu saja, TOV per produk, heatmap).
+                                foto_produk: str = "", sumber_foto: str = "", harga_marketplace: str = "",
+                                data_tambahan: str = "", pertanyaan_tambahan: str = "",
+                                file_tambahan: str = "") -> dict[str, Any]:
+    """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Review on Planogram & Price Competitiveness" (struktur &
+    tampilan MIR V7 ±30 halaman, SELALU utuh). Permintaan user di luar template menjadi bagian terpisah
+    "Analisis Tambahan" di akhir laporan (parameter modifikasi).
 
     Menggabungkan survei harga RETAIL dan survei rak PLANOGRAM per KIMAP. Isi: cover & kerangka; 01 Management
     C-Level (produk fokus, H2H, pergeseran & white space, indeks prioritas P1–P4, matriks portofolio); 02 Brand Owner
@@ -613,15 +617,22 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         retail_file_id: ID file survei retail unggahan (opsional; default BigQuery).
         planogram_file_id: ID file VM_PLANOGRAM unggahan (opsional; default BigQuery).
         focus: Penekanan tambahan dari user untuk narasi (opsional).
-        modifikasi: Catatan modifikasi user atas template, apa adanya (mis. "pisahkan halaman PCO dan MCO, tampilkan
-            TOV per produk, pakai bar chart & heatmap, untuk C-Level/Brand Manager/Sales Regional Manager"). Isi bila
-            user meminta perubahan isi/halaman/chart/audiens/detail; template akan DISESUAIKAN (bukan ditolak).
+        modifikasi: Kebutuhan user DI LUAR template, apa adanya (mis. "tambahkan KLine CAGR dan SO mix per prioritas",
+            "heatmap TOV per produk"). Template V7 tetap utuh; kebutuhan ini disajikan sebagai bagian terpisah
+            "Analisis Tambahan" di akhir laporan. Kosongkan bila user hanya meminta mengikuti template.
         foto_produk: Foto produk sorotan yang DIUNGGAH user di chat: "NAMA PRODUK=doc_id" dipisah ";" (mis.
             "SHELL Rimula R4 Plus=d3; Castrol GTX=d4"; doc_id dari list_documents, jenis Gambar). Produk sorotan
             yang tidak diberi foto dilengkapi otomatis dari data.
-        sumber_foto: Kosongkan pada panggilan pertama: alat akan mengembalikan daftar produk sorotan dan Anda WAJIB
-            menanyakan ke user apakah ingin mengunggah fotonya. Isi "otomatis" bila user tidak punya foto / meminta
-            memakai data yang ada ("pakai dari ADK/data saja"); "tanpa" bila user ingin laporan tanpa foto.
+        sumber_foto: Kosongkan pada panggilan pertama (alat mengembalikan pertanyaan klarifikasi untuk user). Isi
+            "otomatis" bila user tidak punya foto / meminta memakai data yang ada; "tanpa" bila ingin tanpa foto.
+        harga_marketplace: Kosongkan pada panggilan pertama (ikut ditanyakan ke user). "survei" bila user tidak punya
+            data marketplace (kartu memakai harga survei); "file" (file Excel/CSV harga marketplace terakhir yang
+            diunggah) atau "file:<file_id>"; "bq:<project.dataset.table>" bila user menyebut tabel BigQuery.
+        data_tambahan: Sumber data untuk kebutuhan di modifikasi yang tidak ada di data battlefield: "sellout",
+            "retail", "planogram", "industri", "file" (CSV/Excel unggahan), "dokumen". Kosongkan bila tidak perlu.
+        pertanyaan_tambahan: Pertanyaan ke Data Agent untuk data_tambahan, dipisah ";" (mis. "volume sell-out per
+            KLine per kuartal 2025-2026"). Kosongkan bila data sudah ditarik di chat ini.
+        file_tambahan: ID file unggahan untuk data_tambahan="file"/"dokumen" (opsional; default file terakhir).
     """
     from .. import battlefield_report as br
     from .. import ptpl_design
@@ -636,33 +647,121 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
     ds, err = battlefield_dataset(tool_context, period, compare_period, retail_file_id, planogram_file_id)
     if not ds:
         return {"status": "error", "message": err}
-    mod_note = ""
+    from .. import marketplace as mpl
+
     modifikasi = template_mod.effective(modifikasi)
-    if modifikasi:
-        got = template_mod.render(tool_context, "battlefield", ds, " ".join(x for x in (modifikasi.strip(), focus.strip()) if x),
-                                  output_format, fmt, title.strip(), t0)
-        if got:
-            return got
-        mod_note = template_mod.FALLBACK_NOTE
+    mode = _photo_mode(sumber_foto, foto_produk)
+    mp_mode, mp_ref = mpl.parse_mode(harga_marketplace)
+    if not mode or not mp_mode:
+        return _ask_inputs(ds, fmt, ask_photo=not mode, ask_market=not mp_mode)
     narr = br.generate_narrative(ds, live("company_name"), focus)
     periode = f"{ds['period']['b']} vs {ds['period']['a']}" if ds["has_b"] else ds["period"]["a"]
     title = title.strip() or f"Competitive Battlefield: Review on Planogram & Price Competitiveness {periode}"
-    mode = _photo_mode(sumber_foto, foto_produk) or ("otomatis" if mod_note else "")  # jalur cadangan: jangan bertanya lagi
-    if not mode:
-        return _ask_photos(ds, fmt)
+    extra, extra_note = [], ""
+    if modifikasi:
+        got = _extra_section(tool_context, ds, modifikasi, data_tambahan, pertanyaan_tambahan, file_tambahan,
+                             period, t0)
+        if got.get("status") == "needs_authorization":
+            return got
+        extra, extra_note = got["pages"], got["note"]
     uploads, foto_note = _chat_product_photos(tool_context, ds, foto_produk)
     images, foto_info = br.load_images(ds, uploads, auto=mode != "tanpa")
+    market, mp_note = _marketplace_prices(tool_context, ds, mp_mode, mp_ref)
+    render = getattr(ptpl_design, PLANOGRAM_RENDER[fmt])
     try:
-        data = getattr(ptpl_design, PLANOGRAM_RENDER[fmt])(br.build_pages(ds, narr, images=images), title)
-    except Exception:  # noqa: BLE001 - foto rusak/format aneh → render ulang tanpa foto (placeholder)
-        logger.exception("battlefield: render dengan foto gagal, ulang tanpa foto")
-        data = getattr(ptpl_design, PLANOGRAM_RENDER[fmt])(br.build_pages(ds, narr), title)
+        data = render(br.build_pages(ds, narr, images=images, market=market, extra=extra), title)
+    except Exception:  # noqa: BLE001 - foto rusak/bagian tambahan aneh → ulang tanpa foto & tanpa bagian tambahan
+        logger.exception("battlefield: render lengkap gagal, ulang versi baku")
+        data = render(br.build_pages(ds, narr, market=market), title)
+        if extra:
+            extra, extra_note = [], EXTRA_FAILED
     links = report_engine.save_output(get_user_id(tool_context), BATTLEFIELD_ID, title, data, fmt,
                                       report_engine.FORMATS[fmt][1],
-                                      record={"source": "retail_planogram", "periode": ds["period"]})
+                                      record={"source": "retail_planogram", "periode": ds["period"],
+                                              "modifikasi": modifikasi or None})
     return {"status": "ok", "report_title": title, **links, "jumlah_status": ds.get("status_counts"),
-            "produk_sorotan": foto_info,
-            "message": "Laporan gabungan Retail × Planogram siap." + mod_note + foto_note}
+            "produk_sorotan": foto_info, "halaman_tambahan": max(len(extra) - 1, 0),
+            "message": "Laporan gabungan Retail × Planogram siap (struktur V7)." + extra_note + mp_note + foto_note}
+
+
+EXTRA_FAILED = (" Kebutuhan tambahan user belum bisa disajikan pada percobaan ini, jadi laporan berisi struktur baku V7. "
+                "Sampaikan dengan sopan dan tawarkan mencoba lagi (user cukup mengirim ulang permintaan). Jangan "
+                "menyebut error atau istilah teknis.")
+
+
+def _extra_section(tool_context: ToolContext, ds: dict, modifikasi: str, data_tambahan: str, pertanyaan: str,
+                   file_id: str, period: str, t0: float) -> dict[str, Any]:
+    """Bagian "Analisis Tambahan" (berdiri sendiri) untuk kebutuhan di luar template. Tidak pernah melempar."""
+    from .. import battlefield_extra as bx
+    from .. import battlefield_report as br
+    from ..config import live
+    from .rfm_tools import _num
+
+    try:
+        texts = ["## DATA BATTLEFIELD RETAIL × PLANOGRAM (dihitung kode)\n" + template_mod.dataset_text(ds)]
+        src_note = ""
+        src = (data_tambahan or "").strip().lower()
+        if src:
+            qs = [q.strip() for q in re.split(r"[;\n]+", pertanyaan or "") if q.strip()]
+            got = _gather_source(tool_context, modifikasi, src, qs or None, file_id, period)
+            if got.get("status") == "needs_authorization":
+                return got
+            if got.get("status") == "ok":
+                texts.append(f"## DATA TAMBAHAN — {got.get('label') or src} (sumber terpisah, disajikan berdampingan)\n"
+                             + got["data_text"])
+            else:
+                src_note = (" Data tambahan yang diminta belum bisa diambil, jadi bagian tambahan hanya memakai data "
+                            "battlefield; sampaikan dengan sopan.")
+        spent = time.monotonic() - t0
+        budget = max(45.0, _num(live("visual_report_budget"), 240) - spent - 30)
+        foot = f"Competitive Battlefield · {ds['period']['a']}"
+        pages, missing = bx.make_section(modifikasi, "\n\n".join(texts), br.page_common(ds), foot, budget)
+    except Exception:  # noqa: BLE001
+        logger.exception("battlefield: bagian analisis tambahan gagal")
+        return {"status": "ok", "pages": [], "note": EXTRA_FAILED}
+    if not pages:
+        return {"status": "ok", "pages": [], "note": EXTRA_FAILED}
+    note = (f" Kebutuhan di luar template disajikan sebagai bagian terpisah 'Analisis Tambahan' ({len(pages) - 1} "
+            "halaman) sebelum penutup; struktur V7 tetap utuh. Sebutkan singkat isinya.")
+    if missing:
+        note += f" Sebagian belum bisa disajikan karena datanya belum ada: {missing}. Tanyakan apakah user punya datanya."
+    return {"status": "ok", "pages": pages, "note": note + src_note}
+
+
+def _marketplace_prices(tool_context: ToolContext, ds: dict, mode: str, ref: str) -> tuple[dict, str]:
+    """Harga marketplace per produk sorotan dari file/tabel user. Gagal -> ({}, pesan sopan); tidak pernah melempar."""
+    if mode not in ("file", "bq"):
+        return {}, ""
+    from .. import battlefield_report as br
+    from .. import marketplace as mpl
+
+    sorry = (" Data harga marketplace belum bisa dibaca{why}, jadi kartu produk memakai harga survei. Sampaikan dengan "
+             "sopan dan minta user mengecek datanya (kolom nama produk, harga, isi kemasan).")
+    try:
+        if mode == "bq":
+            df, label = mpl.fetch_table(ref), f"tabel {ref}"
+        else:
+            from .file_tools import _frame
+
+            files = tool_context.state.get("data_files", [])
+            entry = next((f for f in files if f["file_id"] == ref), None) if ref else (files[-1] if files else None)
+            if not entry:
+                return {}, (" Belum ada file harga marketplace yang diunggah, jadi kartu produk memakai harga survei. "
+                            "Tawarkan user mengunggah file Excel/CSV-nya bila ingin dibandingkan.")
+            df, label = _frame(entry)[0], f"file {entry['filename']}"
+        rows, why = mpl.rows_from_frame(df)
+        if not rows:
+            return {}, sorry.format(why=f" ({why})")
+        market = mpl.for_products(rows, br.highlight_products(ds))
+        for v in market.values():
+            v["sumber"] = label
+    except Exception:  # noqa: BLE001
+        logger.warning("Harga marketplace gagal dibaca (%s %s)", mode, ref, exc_info=True)
+        return {}, sorry.format(why="")
+    if not market:
+        return {}, (" Data marketplace terbaca, tetapi tidak ada listing yang cocok dengan produk sorotan, jadi kartu "
+                    "memakai harga survei. Sampaikan dengan sopan.")
+    return market, f" Harga marketplace dari {label} ditampilkan di kartu produk sorotan (median per liter)."
 
 
 PHOTO_AUTO = {"otomatis", "auto", "adk", "data", "tidak", "tidak_ada", "sistem", "ya_otomatis"}
@@ -681,21 +780,29 @@ def _photo_mode(sumber_foto: str, foto_produk: str) -> str:
     return ""
 
 
-def _ask_photos(ds: dict, fmt: str) -> dict[str, Any]:
-    """Klarifikasi ke user: foto produk sorotan diunggah user, atau dicari otomatis dari data."""
+def _ask_inputs(ds: dict, fmt: str, ask_photo: bool = True, ask_market: bool = True) -> dict[str, Any]:
+    """Klarifikasi ke user SEKALIGUS sebelum laporan dibuat: foto produk sorotan & data harga marketplace."""
     from .. import battlefield_report as br
 
     prods = [f"{h['brand']} {h['series']} ({h['label']}, {h['kind']})" for h in br.highlight_products(ds)]
-    if not prods:  # tidak ada kartu foto -> tidak perlu bertanya
+    if not prods:                                   # tidak ada kartu produk -> tidak ada yang perlu ditanyakan
         return {"status": "needs_input", "produk_sorotan": [], "output_format": fmt,
-                "message": "Tidak ada produk sorotan; panggil lagi alat ini dengan sumber_foto=\"otomatis\"."}
+                "message": "Tidak ada produk sorotan; panggil lagi alat ini dengan sumber_foto=\"otomatis\" dan "
+                           "harga_marketplace=\"survei\"."}
+    parts = []
+    if ask_photo:
+        parts.append("(1) FOTO: apakah user ingin mengunggah foto produk tersebut? Jika ya, minta diunggah (sebutkan "
+                     "foto untuk produk mana) lalu isi foto_produk=\"NAMA PRODUK=doc_id\". Tidak punya / pakai data "
+                     "yang ada -> sumber_foto=\"otomatis\"; tanpa foto -> sumber_foto=\"tanpa\".")
+    if ask_market:
+        parts.append("(2) HARGA MARKETPLACE: kartu produk memakai harga jual per liter dari survei. Tanyakan apakah user "
+                     "punya data harga marketplace (file Excel/CSV untuk diunggah, atau nama tabel BigQuery) untuk "
+                     "dibandingkan. Ada file -> minta diunggah lalu harga_marketplace=\"file\"; tabel BigQuery -> "
+                     "harga_marketplace=\"bq:project.dataset.table\"; tidak ada -> harga_marketplace=\"survei\".")
     return {"status": "needs_input", "produk_sorotan": prods, "output_format": fmt,
-            "message": ("SEBELUM membuat laporan, tanyakan ke user dengan bahasa sederhana: laporan akan menyorot "
-                        "produk berikut (sebutkan produk_sorotan). Apakah user ingin mengunggah foto produk tersebut? "
-                        "Jika ya: minta user mengunggah fotonya (sebutkan foto untuk produk mana), lalu panggil lagi "
-                        "dengan parameter yang sama + foto_produk=\"NAMA PRODUK=doc_id\". Jika user tidak punya foto "
-                        "atau meminta memakai data yang ada: panggil lagi dengan sumber_foto=\"otomatis\". Jika user "
-                        "ingin tanpa foto: sumber_foto=\"tanpa\". Harga di kartu selalu dari survei.")}
+            "message": ("SEBELUM membuat laporan, tanyakan ke user dalam SATU pesan dengan bahasa sederhana. Laporan "
+                        "akan menyorot produk berikut (sebutkan produk_sorotan). " + " ".join(parts)
+                        + " Setelah user menjawab, panggil lagi dengan parameter yang sama + jawaban tersebut.")}
 
 
 def _chat_product_photos(tool_context: ToolContext, ds: dict, foto_produk: str) -> tuple[dict[str, bytes], str]:
