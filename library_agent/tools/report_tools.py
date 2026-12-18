@@ -138,7 +138,8 @@ def generate_price_dashboard(tool_context: ToolContext, period: str = "", compar
     if not dataset["has_data"]:
         return {"status": "error", "message": f"Tidak ada data survei untuk periode {pa['label']}. Coba periode lain."}
     mod_note = ""
-    if modifikasi.strip():
+    modifikasi = template_mod.effective(modifikasi)
+    if modifikasi:
         got = template_mod.render(tool_context, "harga", dataset, modifikasi, output_format, fmt, title.strip(), t0)
         if got:
             return got
@@ -305,7 +306,8 @@ def generate_industry_report(tool_context: ToolContext, period: str = "", output
             msg += " Nama produk di data tidak cocok dengan daftar produk fokus; contoh: " + ", ".join(ds["unmatched"][:5])
         return {"status": "error", "message": msg}
     mod_note = ""
-    if modifikasi.strip():
+    modifikasi = template_mod.effective(modifikasi)
+    if modifikasi:
         got = template_mod.render(tool_context, "industri", ds, modifikasi, output_format, fmt, title.strip(), t0)
         if got:
             return got
@@ -463,7 +465,8 @@ def generate_planogram_report(tool_context: ToolContext, period: str = "", compa
     if not ds["has_data"]:
         return {"status": "error", "message": f"Tidak ada data oli mesin untuk {pa['label']}. Coba periode lain."}
     mod_note = ""
-    if modifikasi.strip():
+    modifikasi = template_mod.effective(modifikasi)
+    if modifikasi:
         got = template_mod.render(tool_context, "planogram", ds, " ".join(x for x in (modifikasi.strip(), focus.strip()) if x),
                                   output_format, fmt, title.strip(), t0)
         if got:
@@ -634,7 +637,8 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
     if not ds:
         return {"status": "error", "message": err}
     mod_note = ""
-    if modifikasi.strip():
+    modifikasi = template_mod.effective(modifikasi)
+    if modifikasi:
         got = template_mod.render(tool_context, "battlefield", ds, " ".join(x for x in (modifikasi.strip(), focus.strip()) if x),
                                   output_format, fmt, title.strip(), t0)
         if got:

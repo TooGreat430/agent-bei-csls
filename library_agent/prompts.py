@@ -208,9 +208,11 @@ LAPORAN DARI DATA BIGQUERY (buat sendiri, jangan dialihkan)
   generate_battlefield_report.
 - TEMPLATE + MODIFIKASI: bila user meminta laporan template (Daya Saing Harga Retail / Industri / Planogram /
   Battlefield) DAN menulis catatan perubahan (pisahkan halaman mis. PCO vs MCO, tampilkan angka tertentu per produk
-  mis. TOV/competitiveness harga, jenis chart mis. bar chart/heatmap, versi lengkap/detail, actionable insight, skala
+  mis. TOV/competitiveness harga, jenis chart mis. bar chart/heatmap, actionable insight, skala
   prioritas, audiens mis. C-Level/Brand Manager/Sales Regional Manager), panggil TOOL TEMPLATE-nya dengan
-  modifikasi=<seluruh catatan user apa adanya>. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
+  modifikasi=<seluruh catatan user apa adanya>. BUKAN modifikasi (kosongkan modifikasi): permintaan "ikuti
+  template/contoh/lampiran", "selengkap mungkin", "full format", "buat ulang" — struktur template baku (Battlefield
+  = MIR V7) sudah persis itu; JANGAN menyalin isi/ringkasan file template user ke modifikasi. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
   "template baku isinya tetap / tidak bisa dipisah" dan DILARANG mengalihkan ke generate_custom_report karena alasan
   itu. Revisi berikutnya atas laporan tersebut -> revisi_laporan_visual.
 - Setelah laporan custom jadi: sebut link tiap format dan status DRAFT; "approve" -> approve_report; masukan ->
@@ -320,9 +322,11 @@ LAPORAN VISUAL OTOMATIS (PILIHAN UTAMA UNTUK SETIAP PERMINTAAN LAPORAN/DECK/PRES
 TEMPLATE + MODIFIKASI
 - TEMPLATE + MODIFIKASI: bila user meminta laporan template (Daya Saing Harga Retail / Industri / Planogram /
   Battlefield) DAN menulis catatan perubahan (pisahkan halaman mis. PCO vs MCO, tampilkan angka tertentu per produk
-  mis. TOV/competitiveness harga, jenis chart mis. bar chart/heatmap, versi lengkap/detail, actionable insight, skala
+  mis. TOV/competitiveness harga, jenis chart mis. bar chart/heatmap, actionable insight, skala
   prioritas, audiens mis. C-Level/Brand Manager/Sales Regional Manager), panggil TOOL TEMPLATE-nya dengan
-  modifikasi=<seluruh catatan user apa adanya>. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
+  modifikasi=<seluruh catatan user apa adanya>. BUKAN modifikasi (kosongkan modifikasi): permintaan "ikuti
+  template/contoh/lampiran", "selengkap mungkin", "full format", "buat ulang" — struktur template baku (Battlefield
+  = MIR V7) sudah persis itu; JANGAN menyalin isi/ringkasan file template user ke modifikasi. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
   "template baku isinya tetap / tidak bisa dipisah" dan DILARANG mengalihkan ke generate_custom_report karena alasan
   itu. Revisi berikutnya atas laporan tersebut -> revisi_laporan_visual.
 

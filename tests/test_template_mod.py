@@ -229,5 +229,35 @@ class RenderTest(unittest.TestCase):
             self.assertIsNone(TM.render(ctx("m2"), "planogram", {"pairs": []}, MODS, "pdf", "pdf"))
 
 
+class EffectiveModsTest(unittest.TestCase):
+    def test_render_falls_back_when_storyboard_is_code_fallback(self):
+        # perencana gagal -> deck cadangan berisi tabel/JSON mentah: jangan dikirim, pakai template baku
+        with mock.patch("library_agent.tools.visual_report_tools._run",
+                        return_value={"status": "ok", "message": "", "sumber_storyboard": "cadangan"}):
+            self.assertIsNone(TM.render(ctx("m3"), "battlefield", {"pairs": []}, MODS, "html", "html"))
+
+
+    def test_follow_template_requests_are_not_modifications(self):
+        for t in ("Buat ulang reportnya selengkap mungkin sesuai dengan contoh report html yang saya kirimkan",
+                  "ikuti template terlampir", "full format battlefield seperti terlampir", "   "):
+            self.assertEqual(TM.effective(t), "", t)
+
+    def test_real_modifications_kept(self):
+        self.assertEqual(TM.effective(MODS), MODS)
+        self.assertTrue(TM.effective("sesuai template tapi pisahkan halaman PCO dan MCO"))
+        self.assertTrue(TM.effective("hanya bagian Sales Region"))
+
+    def test_follow_template_note_uses_standard_v7_and_asks_photos(self):
+        from library_agent.tools import report_tools as RT
+        ds = sample_ds()
+        with mock.patch.object(RT, "battlefield_dataset", return_value=(ds, "")), \
+                mock.patch.object(TM, "render") as r:
+            res = RT.generate_battlefield_report(tool_context=ctx("e1"), output_format="html",
+                                                 modifikasi="buat ulang selengkap mungkin sesuai contoh html saya")
+        r.assert_not_called()
+        self.assertEqual(res["status"], "needs_input")
+        self.assertTrue(res["produk_sorotan"])
+
+
 if __name__ == "__main__":
     unittest.main()

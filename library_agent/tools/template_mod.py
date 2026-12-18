@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import time
 from typing import Any
 
@@ -128,6 +129,29 @@ def dataset_text(ds: dict[str, Any]) -> str:
     return text[:MAX_TEXT]
 
 
+# Catatan yang hanya meminta "ikuti template/contoh/lampiran, selengkap mungkin" BUKAN modifikasi: struktur baku
+# (mis. Battlefield V7) sudah persis itu. Dikirim ke perencana visual justru menghasilkan deck generik.
+_FOLLOW = re.compile(
+    r"selengkap|lengkap|sesuai (dengan )?(contoh|template|lampiran|format|struktur|yang (saya|sudah))|"
+    r"seperti (contoh|lampiran|template|format|yang (saya|sudah|terlampir))|ikut(i|in)|mengikuti|sama (persis|dengan)|"
+    r"full format|format (lengkap|battlefield|baku|v\d)|struktur (baku|v\d)|terlampir|buat ulang|bikin ulang", re.I)
+_CHANGE = re.compile(
+    r"pisah|hanya|khusus|tambah|tampilkan|ganti|hapus|buang|hilangkan|chart|grafik|heatmap|diagram|tabel|"
+    r"\btov\b|margin|per (produk|sku|kimap|sr|region|segmen|zona|brand)|audiens|c-?level|brand (owner|manager)|"
+    r"sales regional|fokus|urut|ringkas|singkat|halaman \d|inggris|english|warna|judul|footer|logo", re.I)
+
+
+def effective(modifikasi: str) -> str:
+    """Catatan modifikasi yang benar-benar mengubah template; "" bila kosong / hanya meminta ikuti template baku."""
+    text = (modifikasi or "").strip()
+    if not text:
+        return ""
+    if _FOLLOW.search(text) and not _CHANGE.search(text):
+        logger.info("Catatan modifikasi hanya meminta template baku; dipakai template baku: %.120s", text)
+        return ""
+    return text
+
+
 def render(tool_context: Any, kind: str, ds: dict[str, Any], modifikasi: str, output_format: str, fmt: str,
            title: str = "", t0: float | None = None) -> dict[str, Any] | None:
     """Template + modifikasi -> laporan visual. None bila gagal (pemanggil kembali ke template baku)."""
@@ -149,11 +173,12 @@ def render(tool_context: Any, kind: str, ds: dict[str, Any], modifikasi: str, ou
     except Exception:  # noqa: BLE001
         logger.exception("Template %s + modifikasi gagal; kembali ke template baku", kind)
         return None
+    if res.get("sumber_storyboard") == "cadangan":
+        # Perencana gagal -> storyboard cadangan hanya berisi tabel/JSON mentah, jauh di bawah template baku.
+        logger.warning("Template %s + modifikasi: storyboard cadangan; kirim template baku", kind)
+        return None
     note = (f" Ini laporan template '{tpl['name']}' yang SUDAH disesuaikan dengan catatan modifikasi user. Sebutkan "
             "singkat modifikasi yang diterapkan. Perubahan berikutnya -> revisi_laporan_visual(masukan=...).")
-    if res.get("sumber_storyboard") == "cadangan":
-        note += (" Sebagian modifikasi mungkin belum sepenuhnya diterapkan; tawarkan dengan sopan untuk "
-                 "menyempurnakannya (user cukup menulis ulang catatan perubahannya).")
     res["message"] = res.get("message", "") + note
     res["template"] = tpl["name"]
     return res
