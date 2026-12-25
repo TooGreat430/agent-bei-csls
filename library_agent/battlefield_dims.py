@@ -276,10 +276,12 @@ def build_sql(table: str, cols: dict[str, str | None]) -> str:
         raise ValueError("kolom usage/viskositas/produk tidak ditemukan")
 
     def s_(k):
-        return f"UPPER(TRIM(CAST({_ident(cols[k])} AS STRING)))" if cols.get(k) else "CAST(NULL AS STRING)"
+        c = cols.get("group" if k == "seg_grp" else k)
+        return f"UPPER(TRIM(CAST({_ident(c)} AS STRING)))" if c else "CAST(NULL AS STRING)"
 
     d = _ident(cols["date"])
-    dims = (["usage", "viscosity"] if direct else ["group", "series", "product"])
+    # alias SQL tidak boleh kata kunci BigQuery (GROUP dll.) -> "seg_grp"
+    dims = (["usage", "viscosity"] if direct else ["seg_grp", "series", "product"])
     sel = ",\n         ".join(f"{s_(k)} AS {k}" for k in dims)
     return f"""
 WITH src AS (
@@ -305,11 +307,11 @@ def map_rows(raw_rows: list[dict]) -> tuple[list[dict], dict]:
             kl = float(r.get("kl") or 0)
         except (TypeError, ValueError):
             continue
-        k = derive(r.get("segment"), r.get("series"), r.get("product"), r.get("usage"), r.get("viscosity"),
-                   r.get("group"))
+        grp = r.get("group") or r.get("seg_grp")
+        k = derive(r.get("segment"), r.get("series"), r.get("product"), r.get("usage"), r.get("viscosity"), grp)
         if k is None:
             skipped += kl
-            nm = f"{r.get('segment') or r.get('group') or ''} | {r.get('series') or ''} {r.get('product') or ''}".strip()
+            nm = f"{r.get('segment') or grp or ''} | {r.get('series') or ''} {r.get('product') or ''}".strip()
             sample[nm] = sample.get(nm, 0.0) + kl
             continue
         mapped += kl

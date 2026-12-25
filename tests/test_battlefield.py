@@ -366,6 +366,15 @@ class V7DimensionsTest(unittest.TestCase):
                          (None, None, None, "TOTAL_VOL_KL_APPROVED", "PRODUCT_SEGMENT", "PRODUCT_SEG_GRP"))
         sql = b.build_sql("ptpl-curated-prd.DATAMART.SALES_OUT_DAILY", cols)
         self.assertIn("AS product", sql)
+        # alias tidak boleh kata kunci BigQuery (insiden 25 Des: "AS group" -> Syntax error)
+        reserved = {"GROUP", "ORDER", "BY", "SELECT", "FROM", "WHERE", "JOIN", "LIMIT", "PARTITION", "RANGE", "ROWS",
+                    "HASH", "LOOKUP", "WINDOW", "CAST", "DEFAULT", "END", "TO", "AT", "OF", "NEW", "SET"}
+        import re as _re
+        aliases = {a.upper() for a in _re.findall(r"\bAS\s+([A-Za-z_]+)", sql)} - {"STRING", "FLOAT64"}
+        self.assertFalse(aliases & reserved, aliases & reserved)
+        rows, _ = b.map_rows([{"segment": None, "seg_grp": "NHT SERIES", "series": "PRIMA XP SERIES",
+                               "product": "PRIMA XP 20W-50 API SL, 6X4L", "kl": 3.0}])
+        self.assertEqual((rows[0]["segment"], rows[0]["viscosity"]), ("PCO", "20W-50"))
         self.assertIn("@end", sql)
         direct = b.build_sql("t", {"segment": "SEG", "usage": "USED_FOR", "viscosity": "VISC", "volume": "KL",
                                    "date": "DT_PR"})
