@@ -415,7 +415,15 @@ class V7DimensionsTest(unittest.TestCase):
                 ("MESRAN SUPER SERIES", "MESRAN SPR MIN 20W-50 SG/CD SCRTY 20X1L", ("PCO", "GASOLINE", "20W-50")),
                 ("MEDITRAN SC SERIES", "MEDITRAN SC MIN 15W-40 CF4 PL1 2X10L", ("COMMERCIAL", "DIESEL", "15W-40")),
                 ("MESRAN SUPER SERIES", "MESRAN SPR MTR 20W-50 SG/MA,24X0,8L RED", ("MCO", "MANUAL", "20W-50")),
-                ("ENDURO MATIC", "ENDURO MATIC 10W-30 SL/MB 0,8L", ("MCO", "AUTOMATIC", "10W-30"))]
+                ("ENDURO MATIC", "ENDURO MATIC 10W-30 SL/MB 0,8L", ("MCO", "AUTOMATIC", "10W-30")),
+                # dilewati di uji Cloud Shell ke-3 (koma setelah grade, 'S.30'), kini terbaca
+                ("ENDURO MATIC S SERIES", "ENDURO MATIC S 10W-30, 6X0,8L", ("MCO", "AUTOMATIC", "10W-30")),
+                ("MEDITRAN SXV SERIES", "MEDITRAN SXV 15W-40,DR 200L", ("COMMERCIAL", "DIESEL", "15W-40")),
+                ("MEDITRAN S SERIES", "MEDITRAN S.30 DR 209 L", ("COMMERCIAL", "DIESEL", "30")),
+                ("ENDURO MATIC SERIES", "ENDURO MATIC, 6 X 0.8 LTR", None),          # tanpa grade di nama
+                ("TRANSLIK HD SERIES", "TRANSLIK HD 30 MIN 30 DRUM 209L", None),
+                ("RORED HDA SERIES", "RORED HDA MIN 90 GL-5 DR 209L", None),
+                ("MASRI RG SERIES", "MASRI RG 320 MIN 320 DRUM 209L", None)]
         for se, pr, want in real:
             self.assertEqual(b.derive(None, se, pr, group="NHT SERIES"), want, pr)
         rows, audit = b.map_rows([{"segment": "PCO", "series": "FASTRON", "product": "FASTRON 0W-20", "kl": 2},

@@ -185,16 +185,17 @@ def _grade(t: str) -> tuple[str, int]:
     m = re.search(r"(?<![A-Z0-9])2[- ]?T(?![A-Z0-9])", t)
     if m:
         return "2T", m.end()
-    m = re.search(r"(?<![\d,.])(\d{1,2})\s?W\s?-?\s?(\d{2})(?![\d,.])", t)
+    # batas angka: bukan bagian desimal ('0,8L') tetapi boleh diikuti koma/titik pemisah ('10W-30, 6X0,8L', 'S.30')
+    m = re.search(r"(?<!\d)(?<!\d[,.])(\d{1,2})\s?W\s?-?\s?(\d{2})(?!\d|[,.]\d)", t)
     if m:
         a, b_ = str(int(m.group(1))), int(m.group(2))
         return (f"{a}W-{b_}", m.end()) if a in MULTI_FIRST and 16 <= b_ <= 60 else ("", -1)
-    m = re.search(r"(?<![\d,.])(\d{1,2})\s?W(?![A-Z\d]|\s?-?\s?\d)", t)     # monograde musim dingin, mis. '10W'
+    m = re.search(r"(?<!\d)(?<!\d[,.])(\d{1,2})\s?W(?![A-Z\d]|\s?-?\s?\d)", t)     # monograde musim dingin, mis. '10W'
     if m and str(int(m.group(1))) in MULTI_FIRST:
         return f"{int(m.group(1))}W", m.end()
     # monograde: 'SAE 40' atau angka 10–60 berdiri sendiri ('MESRAN MIN 40 SE/CC'); bukan '20X1L', '10W', '209L'
-    m = re.search(r"SAE\s?-?\s?(\d{2})(?![\d,.]|\s?W)", t) or \
-        re.search(r"(?<![\dX,.])(10|20|30|40|50|60)(?![\d,.]|\s?W|\s?X|\s?L)", t)
+    m = re.search(r"SAE\s?-?\s?(\d{2})(?!\d|[,.]\d|\s?W)", t) or \
+        re.search(r"(?<![\dX])(?<!\d[,.])(10|20|30|40|50|60)(?!\d|[,.]\d|\s?W|\s?X|\s?L)", t)
     if m and m.group(1) in MONO:
         return m.group(1), m.end()
     return "", -1
@@ -211,7 +212,7 @@ MCO_SIGNS = r"ENDURO|(?<![A-Z])MTR(?![A-Z])|JASO|(?<![A-Z])MA2?(?![A-Z])|(?<![A-
 MATIC_SIGNS = r"MATIC|SCOOTER|SKUTIK|(?<![A-Z])MB(?![A-Z])"
 COMMERCIAL_BRANDS = r"MEDITRAN"
 PCO_BRANDS = r"FASTRON|PRIMA XP"
-NON_ENGINE = r"TURALIK|RORED|GREASE|COOLANT|ATF|TRANSMI|GEAR|HYDRAULIC|HIDROLIK|SAE 90|SAE 140|BRAKE|MARINE|" \
+NON_ENGINE = r"TURALIK|RORED|TRANSLIK|MASRI|GEMUK|GREASE|COOLANT|ATF|TRANSMI|GEAR|HYDRAULIC|HIDROLIK|SAE 90|SAE 140|BRAKE|MARINE|" \
              r"INDUSTRI|COMPRESSOR|TURBINE"
 
 
@@ -301,7 +302,7 @@ GROUP BY {", ".join(str(i) for i in range(1, len(dims) + 3))}"""
 def map_rows(raw_rows: list[dict]) -> tuple[list[dict], dict]:
     """Baris SQL/Data Agent -> baris standar {segment, usage, viscosity, kl} + ringkasan pemetaan (volume terpetakan,
     volume dilewati per segmen, contoh produk dilewati) untuk audit."""
-    out, skipped, mapped, sample, by_seg = [], 0.0, 0.0, {}, {}
+    out, skipped, mapped, sample, by_seg, per_cat = [], 0.0, 0.0, {}, {}, {}
     for r in raw_rows:
         try:
             kl = float(r.get("kl") or 0)
@@ -316,9 +317,14 @@ def map_rows(raw_rows: list[dict]) -> tuple[list[dict], dict]:
             continue
         mapped += kl
         by_seg[k[0]] = by_seg.get(k[0], 0.0) + kl
+        pc = per_cat.setdefault(k, {})
+        pnm = str(r.get("product") or r.get("series") or "")
+        pc[pnm] = pc.get(pnm, 0.0) + kl
         out.append({"segment": k[0], "usage": k[1], "viscosity": k[2], "kl": kl, "month": r.get("month")})
     top = sorted(sample.items(), key=lambda x: -x[1])[:15]
-    return out, {"kl_mapped": mapped, "kl_skipped": skipped, "top_skipped": top, "kl_by_segment": by_seg}
+    examples = {" ".join(k): sorted(v.items(), key=lambda x: -x[1])[:3] for k, v in per_cat.items()}
+    return out, {"kl_mapped": mapped, "kl_skipped": skipped, "top_skipped": top, "kl_by_segment": by_seg,
+                 "examples": examples}
 
 
 def _cfg() -> dict[str, Any]:

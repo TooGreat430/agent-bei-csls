@@ -116,8 +116,13 @@ def t_somix(end):
         print(f"Volume terpetakan ke Segmen × Usage × Viskositas oli mesin: {au['kl_mapped']:.4f} KL dari {tot:.4f} KL "
               f"({au['kl_mapped'] / tot * 100:.2f}%)")
         print("KL per segmen hasil pemetaan:", {k: round(v, 4) for k, v in (au.get("kl_by_segment") or {}).items()})
+        print("Contoh produk terbesar per kategori (cek pemetaan):")
+        for cat, items in sorted((au.get("examples") or {}).items()):
+            print(f"  [{cat}]")
+            for nm, kl in items:
+                print(f"      {kl:>12.4f} KL  {nm}")
         print("Produk dilewati terbesar (bukan oli mesin / segmen tak dikenal / tanpa grade di nama):")
-        for nm, kl in au.get("top_skipped", []):
+        for nm, kl in au.get("top_skipped", [])[:25]:
             print(f"  {kl:>12.4f} KL  {nm}")
     hit = [k for k in bdim.KLINE_CAGR if k in sh]
     print("Kategori KLine yang punya SO Mix:", len(hit), "dari", len(bdim.KLINE_CAGR))
