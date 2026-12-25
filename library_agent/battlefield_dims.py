@@ -182,7 +182,8 @@ MONO = {"10", "20", "30", "40", "50", "60"}
 
 def _grade(t: str) -> tuple[str, int]:
     """(viskositas, posisi akhir grade di teks) atau ('', -1)."""
-    m = re.search(r"(?<![A-Z0-9])2[- ]?T(?![A-Z0-9])", t)
+    # 2-tak: '2T', '2-T', juga menempel pada merek ('MESRANIA2T SPR MIN 20 TC-W') -> 2T (bukan monograde 20)
+    m = re.search(r"(?<!\d)2[- ]?T(?![A-Z0-9])", t)
     if m:
         return "2T", m.end()
     # batas angka: bukan bagian desimal ('0,8L') tetapi boleh diikuti koma/titik pemisah ('10W-30, 6X0,8L', 'S.30')
@@ -208,7 +209,7 @@ def engine_visc(text: Any) -> str:
 
 
 MCO_SIGNS = r"ENDURO|(?<![A-Z])MTR(?![A-Z])|JASO|(?<![A-Z])MA2?(?![A-Z])|(?<![A-Z])MB(?![A-Z])|MATIC|SCOOTER|" \
-            r"SKUTIK|(?<![A-Z0-9])[24][- ]?T(?![A-Z0-9])|MOTOR"
+            r"SKUTIK|(?<!\d)[24][- ]?T(?![A-Z0-9])|MOTOR"
 MATIC_SIGNS = r"MATIC|SCOOTER|SKUTIK|(?<![A-Z])MB(?![A-Z])"
 COMMERCIAL_BRANDS = r"MEDITRAN"
 PCO_BRANDS = r"FASTRON|PRIMA XP"

@@ -710,7 +710,8 @@ def _p_clevel(ds, narr, x) -> list[dict]:  # noqa: C901
 
     # P03D prioritas management (5 dimensi V7: KLine, SO Mix, risiko harga/ekonomi/planogram)
     som = ds.get("so_mix") or {}
-    so_src = (f"SO Mix {som.get('source')} bulan {som.get('month')}" if som.get("available")
+    so_src = (f"SO Mix {som.get('source')} bulan {som.get('month')} (Kiloliter Approved; segmen, usage & viskositas "
+              "dibaca dari nama produk, hanya oli mesin)" if som.get("available")
               else "SO Mix belum tersedia pada penarikan ini (ditampilkan —, bukti berkurang)")
     prow = [{"cells": [{"t": seg(r["segmen"]), "cls": "nm"}, r["usage"].title(), r["viscosity"], kline_cell(r),
                        so_pct(r.get("so_mix")), idx(r.get("idx_dyn")), idx(r.get("idx_so")), idx(r["idx_price"]),

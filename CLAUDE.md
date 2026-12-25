@@ -114,6 +114,8 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
   `PANDUAN_DEPLOY_V3.8.md` (tag rollback `cadangan-v372` = d1032f8). Setelah deploy jalankan
   `python scripts/check_so_mix.py` di Cloud Shell (cek kolom segment/usage/viscosity/volume tabel sell-out dikenali;
   bila salah isi `so_mix_columns` di settings.json — dengan konfirmasi). File Excel KLine di root tidak di-commit.
+  SO Mix lulus di Cloud Shell (segmen/usage/viskositas dari nama produk; `SALES_OUT_DAILY` tanpa kolom itu). Terbuka
+  (tanya MIR nanti): periode SO Mix template, Meditran S 10W, Enduro Matic tanpa grade, Mesrania2T TC-W — lihat keputusan.md.
 - **25 Des — v3.8 25 skill analisis bisnis + business_agent + riset web**: di-commit (04cd943), deploy belum. Setelah deploy uji di GE
   (SWOT, market sizing, elastisitas, riset tren web). Riset web = biaya grounding Google Search per panggilan.
 - **18 Des — battlefield tema V7 + Analisis Tambahan + harga marketplace**: sudah di-commit (d1032f8); deploy belum dikonfirmasi.

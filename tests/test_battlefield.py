@@ -423,7 +423,14 @@ class V7DimensionsTest(unittest.TestCase):
                 ("ENDURO MATIC SERIES", "ENDURO MATIC, 6 X 0.8 LTR", None),          # tanpa grade di nama
                 ("TRANSLIK HD SERIES", "TRANSLIK HD 30 MIN 30 DRUM 209L", None),
                 ("RORED HDA SERIES", "RORED HDA MIN 90 GL-5 DR 209L", None),
-                ("MASRI RG SERIES", "MASRI RG 320 MIN 320 DRUM 209L", None)]
+                ("MASRI RG SERIES", "MASRI RG 320 MIN 320 DRUM 209L", None),
+                # uji Cloud Shell ke-4: oli 2-tak dengan '2T' menempel di merek -> 2T, bukan monograde 20/30
+                ("MESRANIA 2T SERIES", "MESRANIA2T SPR MIN 20 TC-W PL1 20X1L", ("MCO", "MANUAL", "2T")),
+                ("MESRANIA 2T SERIES", "MESRANIA2T OB MIN 30 JASO FB PL1 20X1L", ("MCO", "MANUAL", "2T")),
+                ("ENVIRO 2T SERIES", "ENVIRO 2T MIN 20 JASO FC 6 X 0.8L", ("MCO", "MANUAL", "2T")),
+                ("MEDRIPAL SERIES", "MEDRIPAL 412 MIN 40 DRUM 209L", None),
+                ("FASTRON GOLD SERIES", "FASTRON GOLD SAE 5W-40 SN/CF ACEA, 6X1L", ("PCO", "GASOLINE", "5W-40")),
+                ("ENDURO 4T SERIES", "ENDURO 4T 20W-50 API SL JASO MA, 6X0,8L", ("MCO", "MANUAL", "20W-50"))]
         for se, pr, want in real:
             self.assertEqual(b.derive(None, se, pr, group="NHT SERIES"), want, pr)
         rows, audit = b.map_rows([{"segment": "PCO", "series": "FASTRON", "product": "FASTRON 0W-20", "kl": 2},
