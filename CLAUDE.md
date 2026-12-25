@@ -2,7 +2,7 @@
 
 Vendor: tim mii.co.id (Jason Kusuma). Klien: tim MIR PTPL (user NON-IT). Bahasa ke user & dokumen: **Indonesia**.
 Agent ADK di Agent Engine, dipakai lewat **Gemini Enterprise (GE)**. Versi terakhir: **v3.8** (25 skill analisis bisnis; v3.7.2 battlefield V7 + foto SKU).
-Detail lengkap: `README.md` (fitur per versi), `PANDUAN_DEPLOY_V3.6.md` (deploy terbaru; v3.5 untuk riwayat), `PANDUAN_SELLOUT.md`,
+Detail lengkap: `README.md` (fitur per versi), `PANDUAN_DEPLOY_V3.8.md` (deploy terbaru + uji `scripts/check_v38.py`; v3.6/v3.5 untuk riwayat), `PANDUAN_SELLOUT.md`,
 `PANDUAN_CLAUDE_DAN_SKILL.md`. Pengetahuan non-kode di `docs/knowledge/`: `keputusan.md` (keputusan + alasan per
 versi), `insiden.md` (riwayat error & log), `biaya_sizing.md` (sizing & tarif), `klien.md` (konteks & ekspektasi
 klien). Baca hanya bila tugasnya butuh; perbarui file terkait saat ada keputusan/insiden baru.
@@ -110,10 +110,11 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
 - Jawaban ringkas, Bahasa Indonesia, jujur soal keterbatasan; sertakan cara verifikasi (perintah/log).
 
 ## Status & pekerjaan terbuka
-- **25 Des — v3.8.1 Battlefield P03D KLine + SO Mix**: belum commit/deploy. Setelah deploy jalankan
+- **25 Des — v3.8.1 Battlefield P03D KLine + SO Mix + halaman padat**: di-commit (04cd943), deploy belum. Ikuti
+  `PANDUAN_DEPLOY_V3.8.md` (tag rollback `cadangan-v372` = d1032f8). Setelah deploy jalankan
   `python scripts/check_so_mix.py` di Cloud Shell (cek kolom segment/usage/viscosity/volume tabel sell-out dikenali;
   bila salah isi `so_mix_columns` di settings.json — dengan konfirmasi). File Excel KLine di root tidak di-commit.
-- **25 Des — v3.8 25 skill analisis bisnis + business_agent + riset web**: belum commit/deploy. Setelah deploy uji di GE
+- **25 Des — v3.8 25 skill analisis bisnis + business_agent + riset web**: di-commit (04cd943), deploy belum. Setelah deploy uji di GE
   (SWOT, market sizing, elastisitas, riset tren web). Riset web = biaya grounding Google Search per panggilan.
 - **18 Des — battlefield tema V7 + Analisis Tambahan + harga marketplace**: sudah di-commit (d1032f8); deploy belum dikonfirmasi.
 - **17 Des — v3.7.2 battlefield V7 + foto SKU**: belum commit/deploy. Setelah deploy: unggah foto SKU yang di-highlight
