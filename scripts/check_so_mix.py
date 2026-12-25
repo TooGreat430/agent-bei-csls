@@ -41,6 +41,11 @@ def main():
 
 def report(raw, name):
     shares = bdim.shares_from_rows(raw.get("rows") or [])
+    au = raw.get("audit") or {}
+    if au:
+        print(f"[{name}] KL terpetakan {au.get('kl_mapped')} · dilewati {au.get('kl_skipped')}")
+        for nm, kl in au.get("top_skipped", []):
+            print(f"    dilewati {kl:>12.4f} KL  {nm}")
     print(f"\n=== {name}: {len(raw.get('rows') or [])} baris · bulan {raw.get('month')} · {len(shares)} kategori ===")
     for k in sorted(shares):
         kl = bdim.KLINE_CAGR.get(k, "tidak ada di KLine")

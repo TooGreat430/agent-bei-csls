@@ -58,6 +58,7 @@ COLUMN_CANDIDATES = {
                "TOTAL_VOL_KL_DELIVERED", "VOL_KL_DELIVERED", "TOTAL_VOL_KL", "VOLUME_KL"],
     "date": ["DT_PR", "DATE", "TRANSACTION_DATE"],
     "product": ["PRODUCT_NAME", "MATERIAL_NAME", "PRODUCT"],
+    "series": ["PRODUCT_SEGMENT", "SERIES", "PRODUCT_SERIES", "BRAND_SERIES"],
 }
 _MEM: dict[str, tuple[float, dict]] = {}
 
@@ -87,7 +88,7 @@ def norm_seg(v: Any) -> str:
         return "MCO"
     if "PCO" in s or "PASSENGER" in s:
         return "PCO"
-    if "COMMERCIAL" in s or "CVO" in s or "HDDEO" in s or "COMM" in s:
+    if "COMMERCIAL" in s or "CVO" in s or "DEO" in s or "COMM" in s or "HEAVY" in s:
         return "COMMERCIAL"
     return s
 
@@ -145,9 +146,10 @@ def shares_from_rows(rows: list[dict]) -> dict[tuple[str, str, str], float]:
         except (TypeError, ValueError):
             continue
         k = key(r.get("segment"), r.get("usage"), r.get("viscosity"))
-        if not k[0] or not k[1] or not k[2] or kl <= 0:
+        if not k[0] or not k[1] or not k[2]:
             continue
         vol[k] = vol.get(k, 0.0) + kl
+    vol = {k: v for k, v in vol.items() if v > 0}
     tot: dict[tuple[str, str], float] = {}
     for (s, u, _), v in vol.items():
         tot[(s, u)] = tot.get((s, u), 0.0) + v
@@ -173,33 +175,99 @@ def _ident(name: str) -> str:
     return name
 
 
+MULTI_FIRST = {"0", "5", "10", "15", "20", "25"}
+MONO = {"10", "20", "30", "40", "50", "60"}
+
+
+def engine_visc(text: Any) -> str:
+    """Viskositas oli mesin dari nama produk ('ENDURO MATIC 10W-30 0,8L' -> '10W-30'); oli gardan/transmisi
+    (80W-90, SAE 90/140) dan teks tanpa grade -> ''."""
+    t = str(text or "").upper()
+    if re.search(r"(?<![A-Z0-9])2[- ]?T(?![A-Z0-9])", t):
+        return "2T"
+    m = re.search(r"(?<!\d)(\d{1,2})\s?W\s?-?\s?(\d{2})(?!\d)", t)
+    if m:
+        a, b_ = str(int(m.group(1))), int(m.group(2))
+        return f"{a}W-{b_}" if a in MULTI_FIRST and 16 <= b_ <= 60 else ""
+    m = re.search(r"SAE\s?-?\s?(\d{2})(?!\d|\s?W)", t)
+    if m and m.group(1) in MONO:
+        return m.group(1)
+    return ""
+
+
+def derive(segment: Any, series: Any, product: Any, usage: Any = None, viscosity: Any = None) -> tuple | None:
+    """(segmen, usage, viskositas) untuk satu produk sell-out; None bila bukan oli mesin / segmen tak dikenal.
+    Usage diturunkan dari seri/nama bila tabel tidak punya kolom usage: MCO -> AUTOMATIC bila MATIC/SCOOTER, selain
+    itu MANUAL; PCO -> DIESEL bila ada kata DIESEL, selain itu GASOLINE; COMMERCIAL -> DIESEL."""
+    seg = norm_seg(segment)
+    if seg not in SEGMENTS:
+        return None
+    text = f"{series or ''} {product or ''}".upper()
+    visc = norm_visc(viscosity) if viscosity not in (None, "") else engine_visc(text)
+    if not visc:
+        return None
+    if usage not in (None, ""):
+        use = norm_usage(usage)
+    elif seg == "MCO":
+        use = "AUTOMATIC" if re.search(r"MATIC|SCOOTER|SKUTIK", text) else "MANUAL"
+    elif seg == "PCO":
+        use = "DIESEL" if "DIESEL" in text else "GASOLINE"
+    else:
+        use = "DIESEL"
+    return seg, use, visc
+
+
 def build_sql(table: str, cols: dict[str, str | None]) -> str:
+    """Mode langsung (ada kolom usage & viskositas) atau mode produk (agregasi per segmen × seri × nama produk;
+    usage/viskositas diturunkan kode di Python)."""
     if not re.fullmatch(r"[A-Za-z0-9_.\-]+", table):
         raise ValueError("nama tabel tidak valid")
-    if not (cols.get("segment") and cols.get("usage") and cols.get("volume") and cols.get("date")):
+    if not (cols.get("segment") and cols.get("volume") and cols.get("date")):
         raise ValueError("kolom wajib tidak ditemukan")
-    if cols.get("viscosity"):
-        visc = f"CAST({_ident(cols['viscosity'])} AS STRING)"
-    elif cols.get("product"):
-        visc = (f"REGEXP_EXTRACT(UPPER(CAST({_ident(cols['product'])} AS STRING)), "
-                r"r'(\d{1,2}W-?\d{2}|SAE ?\d{2}|\b2T\b)')")
-    else:
-        raise ValueError("kolom viskositas tidak ditemukan")
+    direct = bool(cols.get("usage") and cols.get("viscosity"))
+    if not direct and not (cols.get("product") or cols.get("series")):
+        raise ValueError("kolom usage/viskositas/produk tidak ditemukan")
+
+    def s_(k):
+        return f"UPPER(TRIM(CAST({_ident(cols[k])} AS STRING)))" if cols.get(k) else "CAST(NULL AS STRING)"
+
     d = _ident(cols["date"])
+    dims = (["usage", "viscosity"] if direct else ["series", "product"])
+    sel = ",\n         ".join(f"{s_(k)} AS {k}" for k in dims)
     return f"""
 WITH src AS (
   SELECT DATE_TRUNC(DATE({d}), MONTH) AS m,
-         UPPER(TRIM(CAST({_ident(cols['segment'])} AS STRING))) AS segment,
-         UPPER(TRIM(CAST({_ident(cols['usage'])} AS STRING))) AS usage,
-         UPPER(TRIM({visc})) AS viscosity,
+         {s_('segment')} AS segment,
+         {sel},
          SAFE_CAST({_ident(cols['volume'])} AS FLOAT64) AS kl
   FROM `{table}`
   WHERE DATE({d}) BETWEEN @start AND @end
 ),
 last AS (SELECT MAX(m) AS m FROM src WHERE kl > 0)
-SELECT CAST(s.m AS STRING) AS month, s.segment, s.usage, s.viscosity, SUM(s.kl) AS kl
+SELECT CAST(s.m AS STRING) AS month, s.segment, {", ".join("s." + k for k in dims)}, SUM(s.kl) AS kl
 FROM src s JOIN last USING (m)
 GROUP BY 1, 2, 3, 4"""
+
+
+def map_rows(raw_rows: list[dict]) -> tuple[list[dict], dict]:
+    """Baris SQL/Data Agent -> baris standar {segment, usage, viscosity, kl} + ringkasan pemetaan (volume terpetakan,
+    volume dilewati per segmen, contoh produk dilewati) untuk audit."""
+    out, skipped, mapped, sample = [], 0.0, 0.0, {}
+    for r in raw_rows:
+        try:
+            kl = float(r.get("kl") or 0)
+        except (TypeError, ValueError):
+            continue
+        k = derive(r.get("segment"), r.get("series"), r.get("product"), r.get("usage"), r.get("viscosity"))
+        if k is None:
+            skipped += kl
+            nm = f"{r.get('segment')} | {r.get('series') or ''} {r.get('product') or ''}".strip()
+            sample[nm] = sample.get(nm, 0.0) + kl
+            continue
+        mapped += kl
+        out.append({"segment": k[0], "usage": k[1], "viscosity": k[2], "kl": kl, "month": r.get("month")})
+    top = sorted(sample.items(), key=lambda x: -x[1])[:15]
+    return out, {"kl_mapped": mapped, "kl_skipped": skipped, "top_skipped": top}
 
 
 def _cfg() -> dict[str, Any]:
@@ -234,14 +302,16 @@ def _via_sql(cfg: dict, end: date) -> dict[str, Any]:
     params = [bigquery.ScalarQueryParameter("start", "DATE", end - timedelta(days=400)),
               bigquery.ScalarQueryParameter("end", "DATE", end)]
     job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
-    rows = [dict(r.items()) for r in job.result(page_size=20000)]
-    return {"rows": rows, "month": (rows[0].get("month") if rows else None), "columns": picked,
+    raw = [dict(r.items()) for r in job.result(page_size=20000)]
+    rows, audit = map_rows(raw)
+    return {"rows": rows, "month": (raw[0].get("month") if raw else None), "columns": picked, "audit": audit,
             "source": f"BigQuery {cfg['table'].split('.')[-1]}"}
 
 
-DA_QUESTION = ("Tampilkan total volume kiloliter sell-out per SEGMENT, USAGE (used for), dan VISCOSITY untuk bulan "
-               "terakhir yang datanya tersedia sampai {end}. Kolom hasil: MONTH, SEGMENT, USAGE, VISCOSITY, VOLUME_KL. "
-               "Tanpa pembulatan.")
+DA_QUESTION = ("Tampilkan total TOTAL_VOL_KL_APPROVED (kiloliter approved) sell-out per PRODUCT_SEG_GRP, "
+               "PRODUCT_SEGMENT, dan PRODUCT_NAME untuk bulan terakhir yang datanya tersedia sampai {end}. Kolom hasil: "
+               "MONTH, SEGMENT (PRODUCT_SEG_GRP), SERIES (PRODUCT_SEGMENT), PRODUCT_NAME, VOLUME_KL. Semua baris, tanpa "
+               "pembulatan.")
 
 
 def _via_data_agent(end: date) -> dict[str, Any]:
@@ -256,21 +326,30 @@ def _via_data_agent(end: date) -> dict[str, Any]:
 
 
 def rows_from_table(table: dict | None) -> dict[str, Any]:
-    """Tabel Data Agent -> rows standar (kolom dikenali dari nama)."""
+    """Tabel Data Agent -> rows standar (kolom dikenali dari nama; usage/viskositas diturunkan bila tidak ada)."""
+    empty = {"rows": [], "month": None, "source": "Data Agent sell-out"}
     if not table:
-        return {"rows": [], "month": None, "source": "Data Agent sell-out"}
+        return empty
     cols = [str(c).upper() for c in table["columns"]]
 
-    def find(*keys):
-        return next((i for i, c in enumerate(cols) if any(k in c for k in keys)), None)
+    def find(*keys, avoid=()):
+        return next((i for i, c in enumerate(cols) if any(k in c for k in keys) and not any(x in c for x in avoid)),
+                    None)
 
-    i_s, i_u, i_v = find("SEGMENT"), find("USAGE", "USED"), find("VISC", "SAE")
+    i_s = find("SEG_GRP", "SEGMENT", avoid=("PRODUCT_SEGMENT", "SERIES"))
+    i_r, i_p = find("SERIES", "PRODUCT_SEGMENT"), find("PRODUCT_NAME", "PRODUCT", "MATERIAL", avoid=("SEG",))
+    i_u, i_v = find("USAGE", "USED"), find("VISC", "SAE")
     i_k, i_m = find("KL", "KILO", "VOLUME", "VOL"), find("MONTH", "BULAN", "PERIOD")
-    if None in (i_s, i_u, i_v, i_k):
-        return {"rows": [], "month": None, "source": "Data Agent sell-out"}
-    rows = [{"segment": r[i_s], "usage": r[i_u], "viscosity": r[i_v], "kl": r[i_k],
-             "month": r[i_m] if i_m is not None else None} for r in table["rows"]]
-    return {"rows": rows, "month": next((r["month"] for r in rows if r["month"]), None),
+    if i_s is None or i_k is None or (i_v is None and i_p is None and i_r is None):
+        return empty
+
+    def get(r, i):
+        return r[i] if i is not None and i < len(r) else None
+
+    raw = [{"segment": get(r, i_s), "series": get(r, i_r), "product": get(r, i_p), "usage": get(r, i_u),
+            "viscosity": get(r, i_v), "kl": get(r, i_k), "month": get(r, i_m)} for r in table["rows"]]
+    rows, audit = map_rows(raw)
+    return {"rows": rows, "month": next((r["month"] for r in raw if r["month"]), None), "audit": audit,
             "source": "Data Agent sell-out"}
 
 

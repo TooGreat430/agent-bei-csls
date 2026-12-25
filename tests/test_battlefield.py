@@ -358,21 +358,50 @@ class V7DimensionsTest(unittest.TestCase):
 
     def test_sql_and_data_agent_parsing(self):
         b = self.bdim
-        cols = b.resolve_columns({"DT_PR", "SEGMENT", "USED_FOR", "PRODUCT_NAME", "TOTAL_VOL_KL_DELIVERED"})
-        self.assertEqual((cols["usage"], cols["viscosity"], cols["volume"]), ("USED_FOR", None, "TOTAL_VOL_KL_DELIVERED"))
+        # skema SALES_OUT_DAILY sebenarnya (Cloud Shell 25 Des): tanpa kolom usage & viskositas
+        cols = b.resolve_columns({"DT_PR", "PRODUCT_SEG_GRP", "PRODUCT_SEGMENT", "PRODUCT_NAME",
+                                  "TOTAL_VOL_KL_APPROVED", "TOTAL_VOL_KL_DELIVERED"})
+        self.assertEqual((cols["segment"], cols["usage"], cols["viscosity"], cols["volume"], cols["series"]),
+                         ("PRODUCT_SEG_GRP", None, None, "TOTAL_VOL_KL_APPROVED", "PRODUCT_SEGMENT"))
         sql = b.build_sql("ptpl-curated-prd.DATAMART.SALES_OUT_DAILY", cols)
-        self.assertIn("REGEXP_EXTRACT", sql)  # viskositas dari nama produk bila kolom tidak ada
+        self.assertIn("AS product", sql)
         self.assertIn("@end", sql)
+        direct = b.build_sql("t", {"segment": "SEG", "usage": "USED_FOR", "viscosity": "VISC", "volume": "KL",
+                                   "date": "DT_PR"})
+        self.assertIn("AS viscosity", direct)
         ov = b.resolve_columns({"DT_PR", "SEG_X", "USED_FOR", "VISCO", "KL"},
                                b.parse_columns("segment=SEG_X, volume=KL, bogus=Z"))
         self.assertEqual((ov["segment"], ov["volume"], ov["viscosity"]), ("SEG_X", "KL", "VISCO"))
         with self.assertRaises(ValueError):
             b.build_sql("t", {"segment": None, "usage": "U", "volume": "V", "date": "D"})
-        t = {"columns": ["month", "segment", "usage", "viscosity", "volume_kl"],
-             "rows": [["2026-09", "MCO", "Manual", "10W-30", 4.5], ["2026-09", "MCO", "Manual", "2T", 5.5]]}
+        t = {"columns": ["month", "PRODUCT_SEG_GRP", "PRODUCT_SEGMENT", "PRODUCT_NAME", "volume_kl"],
+             "rows": [["2026-09", "MCO", "ENDURO", "ENDURO 4T 10W-30 0.8L", 4.5],
+                      ["2026-09", "MCO", "MESRAN", "MESRAN SUPER 2T 0.8 L", 5.5],
+                      ["2026-09", "MCO", "RORED", "RORED 80W-90", 9.0]]}
         r = b.rows_from_table(t)
         self.assertEqual(r["month"], "2026-09")
         self.assertAlmostEqual(b.shares_from_rows(r["rows"])[("MCO", "MANUAL", "2T")], 55.0)
+        self.assertEqual(r["audit"]["kl_skipped"], 9.0)  # oli gardan tidak masuk penyebut
+
+    def test_derive_usage_viscosity_from_product(self):
+        b = self.bdim
+        ev = b.engine_visc
+        self.assertEqual([ev("ENDURO MATIC 10W-30 0.8L"), ev("ENDURO 4T 20W50"), ev("MESRAN SUPER 2T"),
+                          ev("MESRAN B 40 SAE 40"), ev("RORED HDA 80W-90"), ev("GREASE"), ev("ENDURO 4T 0.8L")],
+                         ["10W-30", "20W-50", "2T", "40", "", "", ""])
+        self.assertEqual(b.derive("MCO", "ENDURO MATIC", "ENDURO MATIC-G 10W-30"), ("MCO", "AUTOMATIC", "10W-30"))
+        self.assertEqual(b.derive("MCO", "ENDURO", "ENDURO RACING 10W-40"), ("MCO", "MANUAL", "10W-40"))
+        self.assertEqual(b.derive("PCO", "FASTRON", "FASTRON TECHNO 10W40 4L"), ("PCO", "GASOLINE", "10W-40"))
+        self.assertEqual(b.derive("PCO", "FASTRON", "FASTRON DIESEL 5W-30"), ("PCO", "DIESEL", "5W-30"))
+        self.assertEqual(b.derive("HDDEO", "MEDITRAN", "MEDITRAN SC 15W-40"), ("COMMERCIAL", "DIESEL", "15W-40"))
+        self.assertIsNone(b.derive("INDUSTRI", "TURALIK", "TURALIK 46"))
+        rows, audit = b.map_rows([{"segment": "PCO", "series": "FASTRON", "product": "FASTRON 0W-20", "kl": 2},
+                                  {"segment": "PCO", "series": "PRIMA XP", "product": "PRIMA XP 10W-40", "kl": -0.5},
+                                  {"segment": "PCO", "series": "PRIMA XP", "product": "PRIMA XP 10W-40", "kl": 3.5},
+                                  {"segment": "PCO", "series": "X", "product": "COOLANT", "kl": 7}])
+        sh = b.shares_from_rows(rows)
+        self.assertAlmostEqual(sh[("PCO", "GASOLINE", "10W-40")], 60.0)  # retur dikurangkan sebelum porsi
+        self.assertEqual(audit["kl_skipped"], 7)
 
 
 if __name__ == "__main__":

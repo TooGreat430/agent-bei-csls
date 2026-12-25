@@ -110,6 +110,14 @@ def t_somix(end):
     print(f"Bulan dipakai: {raw.get('month')} · {len(raw.get('rows') or [])} baris · {len(sh)} kategori")
     for k in sorted(sh):
         print(f"  {k[0]:<11}{k[1]:<11}{k[2]:<8} SO Mix {sh[k]:>10.4f}%   KLine {bdim.KLINE_CAGR.get(k, '-')}")
+    au = raw.get("audit") or {}
+    tot = (au.get("kl_mapped") or 0) + (au.get("kl_skipped") or 0)
+    if tot:
+        print(f"Volume terpetakan ke Segmen × Usage × Viskositas oli mesin: {au['kl_mapped']:.4f} KL dari {tot:.4f} KL "
+              f"({au['kl_mapped'] / tot * 100:.2f}%)")
+        print("Produk dilewati terbesar (bukan oli mesin / segmen tak dikenal / tanpa grade di nama):")
+        for nm, kl in au.get("top_skipped", []):
+            print(f"  {kl:>12.4f} KL  {nm}")
     hit = [k for k in bdim.KLINE_CAGR if k in sh]
     print("Kategori KLine yang punya SO Mix:", len(hit), "dari", len(bdim.KLINE_CAGR))
     record("SO Mix via BigQuery (segmen MCO/PCO/COMMERCIAL terbaca)", any(k[0] in bdim.SEGMENTS for k in sh),
