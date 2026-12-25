@@ -361,8 +361,9 @@ class V7DimensionsTest(unittest.TestCase):
         # skema SALES_OUT_DAILY sebenarnya (Cloud Shell 25 Des): tanpa kolom usage & viskositas
         cols = b.resolve_columns({"DT_PR", "PRODUCT_SEG_GRP", "PRODUCT_SEGMENT", "PRODUCT_NAME",
                                   "TOTAL_VOL_KL_APPROVED", "TOTAL_VOL_KL_DELIVERED"})
-        self.assertEqual((cols["segment"], cols["usage"], cols["viscosity"], cols["volume"], cols["series"]),
-                         ("PRODUCT_SEG_GRP", None, None, "TOTAL_VOL_KL_APPROVED", "PRODUCT_SEGMENT"))
+        self.assertEqual((cols["segment"], cols["usage"], cols["viscosity"], cols["volume"], cols["series"],
+                          cols["group"]),
+                         (None, None, None, "TOTAL_VOL_KL_APPROVED", "PRODUCT_SEGMENT", "PRODUCT_SEG_GRP"))
         sql = b.build_sql("ptpl-curated-prd.DATAMART.SALES_OUT_DAILY", cols)
         self.assertIn("AS product", sql)
         self.assertIn("@end", sql)
@@ -375,9 +376,9 @@ class V7DimensionsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             b.build_sql("t", {"segment": None, "usage": "U", "volume": "V", "date": "D"})
         t = {"columns": ["month", "PRODUCT_SEG_GRP", "PRODUCT_SEGMENT", "PRODUCT_NAME", "volume_kl"],
-             "rows": [["2026-09", "MCO", "ENDURO", "ENDURO 4T 10W-30 0.8L", 4.5],
-                      ["2026-09", "MCO", "MESRAN", "MESRAN SUPER 2T 0.8 L", 5.5],
-                      ["2026-09", "MCO", "RORED", "RORED 80W-90", 9.0]]}
+             "rows": [["2026-09", "NHT SERIES", "ENDURO", "ENDURO 4T 10W-30 0.8L", 4.5],
+                      ["2026-09", "NHT SERIES", "MESRAN", "MESRAN SUPER 2T 0.8 L", 5.5],
+                      ["2026-09", "NHT SERIES", "RORED", "RORED 80W-90", 9.0]]}
         r = b.rows_from_table(t)
         self.assertEqual(r["month"], "2026-09")
         self.assertAlmostEqual(b.shares_from_rows(r["rows"])[("MCO", "MANUAL", "2T")], 55.0)
@@ -395,6 +396,19 @@ class V7DimensionsTest(unittest.TestCase):
         self.assertEqual(b.derive("PCO", "FASTRON", "FASTRON DIESEL 5W-30"), ("PCO", "DIESEL", "5W-30"))
         self.assertEqual(b.derive("HDDEO", "MEDITRAN", "MEDITRAN SC 15W-40"), ("COMMERCIAL", "DIESEL", "15W-40"))
         self.assertIsNone(b.derive("INDUSTRI", "TURALIK", "TURALIK 46"))
+        # nama produk asli SALES_OUT_DAILY (output check_v38 Cloud Shell 25 Des); kolom segmen tidak ada
+        real = [("MEDITRAN S SERIES", "MEDITRAN S MIN 40 CF-2/SF DRUM 209 LTR", ("COMMERCIAL", "DIESEL", "40")),
+                ("MESRAN SERIES", "MESRAN MIN 40 SE/CC PL1 SCRTY, 20X1L", ("PCO", "GASOLINE", "40")),
+                ("TURALIK SERIES", "TURALIK 52 MIN 68 DRUM 209L", None),
+                ("MEDITRAN SX CH4 SERIES", "MEDITRAN SX MIN 15W-40 CH4 DR 209L", ("COMMERCIAL", "DIESEL", "15W-40")),
+                ("MEDITRAN S SERIES", "MEDITRAN S MIN 10W CF-2/SF,DR 209 L", ("COMMERCIAL", "DIESEL", "10W")),
+                ("PRIMA XP SERIES", "PRIMA XP 20W-50 API SL, 6X4L", ("PCO", "GASOLINE", "20W-50")),
+                ("MESRAN SUPER SERIES", "MESRAN SPR MIN 20W-50 SG/CD SCRTY 20X1L", ("PCO", "GASOLINE", "20W-50")),
+                ("MEDITRAN SC SERIES", "MEDITRAN SC MIN 15W-40 CF4 PL1 2X10L", ("COMMERCIAL", "DIESEL", "15W-40")),
+                ("MESRAN SUPER SERIES", "MESRAN SPR MTR 20W-50 SG/MA,24X0,8L RED", ("MCO", "MANUAL", "20W-50")),
+                ("ENDURO MATIC", "ENDURO MATIC 10W-30 SL/MB 0,8L", ("MCO", "AUTOMATIC", "10W-30"))]
+        for se, pr, want in real:
+            self.assertEqual(b.derive(None, se, pr, group="NHT SERIES"), want, pr)
         rows, audit = b.map_rows([{"segment": "PCO", "series": "FASTRON", "product": "FASTRON 0W-20", "kl": 2},
                                   {"segment": "PCO", "series": "PRIMA XP", "product": "PRIMA XP 10W-40", "kl": -0.5},
                                   {"segment": "PCO", "series": "PRIMA XP", "product": "PRIMA XP 10W-40", "kl": 3.5},

@@ -50,8 +50,8 @@ SEGMENTS = ("MCO", "PCO", "COMMERCIAL")
 DEFAULT_SO_TABLE = "ptpl-curated-prd.DATAMART.SALES_OUT_DAILY"
 CACHE_TTL = 24 * 3600
 COLUMN_CANDIDATES = {
-    "segment": ["SEGMENT", "SEGMENT_PRODUCT", "PRODUCT_SEGMENT_GROUP", "SEGMENT_NAME", "BUSINESS_SEGMENT",
-                "PRODUCT_SEG_GRP", "MARKET_SEGMENT"],
+    # PRODUCT_SEG_GRP di SALES_OUT_DAILY = grup seri ("MEDITRAN SERIES"), BUKAN segmen -> kolom "group"
+    "segment": ["SEGMENT", "SEGMENT_PRODUCT", "SEGMENT_NAME", "BUSINESS_SEGMENT", "MARKET_SEGMENT"],
     "usage": ["USED_FOR", "USAGE", "PRODUCT_USAGE", "USED", "APPLICATION", "SUB_SEGMENT"],
     "viscosity": ["VISCOSITY", "VISCO", "SAE", "VISCOSITY_GRADE", "SAE_GRADE"],
     "volume": ["TOTAL_VOL_KL_APPROVED", "VOL_KL_APPROVED", "KILOLITER_APPROVED", "KL_APPROVED",
@@ -59,6 +59,7 @@ COLUMN_CANDIDATES = {
     "date": ["DT_PR", "DATE", "TRANSACTION_DATE"],
     "product": ["PRODUCT_NAME", "MATERIAL_NAME", "PRODUCT"],
     "series": ["PRODUCT_SEGMENT", "SERIES", "PRODUCT_SERIES", "BRAND_SERIES"],
+    "group": ["PRODUCT_SEG_GRP", "PRODUCT_GROUP", "SERIES_GROUP"],
 }
 _MEM: dict[str, tuple[float, dict]] = {}
 
@@ -179,37 +180,83 @@ MULTI_FIRST = {"0", "5", "10", "15", "20", "25"}
 MONO = {"10", "20", "30", "40", "50", "60"}
 
 
-def engine_visc(text: Any) -> str:
-    """Viskositas oli mesin dari nama produk ('ENDURO MATIC 10W-30 0,8L' -> '10W-30'); oli gardan/transmisi
-    (80W-90, SAE 90/140) dan teks tanpa grade -> ''."""
-    t = str(text or "").upper()
-    if re.search(r"(?<![A-Z0-9])2[- ]?T(?![A-Z0-9])", t):
-        return "2T"
-    m = re.search(r"(?<!\d)(\d{1,2})\s?W\s?-?\s?(\d{2})(?!\d)", t)
+def _grade(t: str) -> tuple[str, int]:
+    """(viskositas, posisi akhir grade di teks) atau ('', -1)."""
+    m = re.search(r"(?<![A-Z0-9])2[- ]?T(?![A-Z0-9])", t)
+    if m:
+        return "2T", m.end()
+    m = re.search(r"(?<![\d,.])(\d{1,2})\s?W\s?-?\s?(\d{2})(?![\d,.])", t)
     if m:
         a, b_ = str(int(m.group(1))), int(m.group(2))
-        return f"{a}W-{b_}" if a in MULTI_FIRST and 16 <= b_ <= 60 else ""
-    m = re.search(r"SAE\s?-?\s?(\d{2})(?!\d|\s?W)", t)
+        return (f"{a}W-{b_}", m.end()) if a in MULTI_FIRST and 16 <= b_ <= 60 else ("", -1)
+    m = re.search(r"(?<![\d,.])(\d{1,2})\s?W(?![A-Z\d]|\s?-?\s?\d)", t)     # monograde musim dingin, mis. '10W'
+    if m and str(int(m.group(1))) in MULTI_FIRST:
+        return f"{int(m.group(1))}W", m.end()
+    # monograde: 'SAE 40' atau angka 10–60 berdiri sendiri ('MESRAN MIN 40 SE/CC'); bukan '20X1L', '10W', '209L'
+    m = re.search(r"SAE\s?-?\s?(\d{2})(?![\d,.]|\s?W)", t) or \
+        re.search(r"(?<![\dX,.])(10|20|30|40|50|60)(?![\d,.]|\s?W|\s?X|\s?L)", t)
     if m and m.group(1) in MONO:
-        return m.group(1)
+        return m.group(1), m.end()
+    return "", -1
+
+
+def engine_visc(text: Any) -> str:
+    """Viskositas oli mesin dari nama produk ('ENDURO MATIC 10W-30 0,8L' -> '10W-30', 'MESRAN MIN 40 SE/CC' -> '40');
+    oli gardan/transmisi (80W-90, SAE 90/140), ISO VG hidrolik (68) dan teks tanpa grade -> ''."""
+    return _grade(str(text or "").upper())[0]
+
+
+MCO_SIGNS = r"ENDURO|(?<![A-Z])MTR(?![A-Z])|JASO|(?<![A-Z])MA2?(?![A-Z])|(?<![A-Z])MB(?![A-Z])|MATIC|SCOOTER|" \
+            r"SKUTIK|(?<![A-Z0-9])[24][- ]?T(?![A-Z0-9])|MOTOR"
+MATIC_SIGNS = r"MATIC|SCOOTER|SKUTIK|(?<![A-Z])MB(?![A-Z])"
+COMMERCIAL_BRANDS = r"MEDITRAN"
+PCO_BRANDS = r"FASTRON|PRIMA XP"
+NON_ENGINE = r"TURALIK|RORED|GREASE|COOLANT|ATF|TRANSMI|GEAR|HYDRAULIC|HIDROLIK|SAE 90|SAE 140|BRAKE|MARINE|" \
+             r"INDUSTRI|COMPRESSOR|TURBINE"
+
+
+def infer_segment(text: str, grade_end: int) -> str:
+    """Segmen dari nama produk: tanda motor (Enduro, MTR, JASO MA/MB, 2T/4T, Matic) -> MCO; merek Meditran ->
+    COMMERCIAL; Fastron/Prima XP -> PCO; selain itu spesifikasi API pertama SETELAH grade: C* (diesel) ->
+    COMMERCIAL, S* (bensin) -> PCO. Tidak dikenali -> ''."""
+    if re.search(MCO_SIGNS, text):
+        return "MCO"
+    if re.search(COMMERCIAL_BRANDS, text):
+        return "COMMERCIAL"
+    if re.search(PCO_BRANDS, text):
+        return "PCO"
+    tail = text[grade_end:] if grade_end >= 0 else text
+    m = re.search(r"(?<![A-Z])(S[A-P]|C[A-K])(?:-?\d)?(?![A-Z])", tail)
+    if m:
+        return "COMMERCIAL" if m.group(1).startswith("C") else "PCO"
     return ""
 
 
-def derive(segment: Any, series: Any, product: Any, usage: Any = None, viscosity: Any = None) -> tuple | None:
+def derive(segment: Any, series: Any, product: Any, usage: Any = None, viscosity: Any = None,
+           group: Any = None) -> tuple | None:
     """(segmen, usage, viskositas) untuk satu produk sell-out; None bila bukan oli mesin / segmen tak dikenal.
-    Usage diturunkan dari seri/nama bila tabel tidak punya kolom usage: MCO -> AUTOMATIC bila MATIC/SCOOTER, selain
-    itu MANUAL; PCO -> DIESEL bila ada kata DIESEL, selain itu GASOLINE; COMMERCIAL -> DIESEL."""
+    Segmen dari kolom segmen bila ada, selain itu diturunkan dari nama (infer_segment). Usage bila tidak ada kolomnya:
+    MCO -> AUTOMATIC bila MATIC/SCOOTER/JASO MB, selain itu MANUAL; PCO -> DIESEL bila ada kata DIESEL, selain itu
+    GASOLINE; COMMERCIAL -> DIESEL."""
+    text = f"{group or ''} | {series or ''} | {product or ''}".upper()
+    if re.search(NON_ENGINE, text):
+        return None
+    name = str(product or series or "").upper()
+    if viscosity not in (None, ""):
+        visc, end = norm_visc(viscosity), -1
+    else:
+        visc, end = _grade(name)
+    if not visc:
+        return None
     seg = norm_seg(segment)
     if seg not in SEGMENTS:
-        return None
-    text = f"{series or ''} {product or ''}".upper()
-    visc = norm_visc(viscosity) if viscosity not in (None, "") else engine_visc(text)
-    if not visc:
+        seg = infer_segment(name, end) or infer_segment(text, -1)
+    if seg not in SEGMENTS:
         return None
     if usage not in (None, ""):
         use = norm_usage(usage)
     elif seg == "MCO":
-        use = "AUTOMATIC" if re.search(r"MATIC|SCOOTER|SKUTIK", text) else "MANUAL"
+        use = "AUTOMATIC" if re.search(MATIC_SIGNS, text) else "MANUAL"
     elif seg == "PCO":
         use = "DIESEL" if "DIESEL" in text else "GASOLINE"
     else:
@@ -222,9 +269,9 @@ def build_sql(table: str, cols: dict[str, str | None]) -> str:
     usage/viskositas diturunkan kode di Python)."""
     if not re.fullmatch(r"[A-Za-z0-9_.\-]+", table):
         raise ValueError("nama tabel tidak valid")
-    if not (cols.get("segment") and cols.get("volume") and cols.get("date")):
+    if not (cols.get("volume") and cols.get("date")):
         raise ValueError("kolom wajib tidak ditemukan")
-    direct = bool(cols.get("usage") and cols.get("viscosity"))
+    direct = bool(cols.get("segment") and cols.get("usage") and cols.get("viscosity"))
     if not direct and not (cols.get("product") or cols.get("series")):
         raise ValueError("kolom usage/viskositas/produk tidak ditemukan")
 
@@ -232,7 +279,7 @@ def build_sql(table: str, cols: dict[str, str | None]) -> str:
         return f"UPPER(TRIM(CAST({_ident(cols[k])} AS STRING)))" if cols.get(k) else "CAST(NULL AS STRING)"
 
     d = _ident(cols["date"])
-    dims = (["usage", "viscosity"] if direct else ["series", "product"])
+    dims = (["usage", "viscosity"] if direct else ["group", "series", "product"])
     sel = ",\n         ".join(f"{s_(k)} AS {k}" for k in dims)
     return f"""
 WITH src AS (
@@ -246,28 +293,30 @@ WITH src AS (
 last AS (SELECT MAX(m) AS m FROM src WHERE kl > 0)
 SELECT CAST(s.m AS STRING) AS month, s.segment, {", ".join("s." + k for k in dims)}, SUM(s.kl) AS kl
 FROM src s JOIN last USING (m)
-GROUP BY 1, 2, 3, 4"""
+GROUP BY {", ".join(str(i) for i in range(1, len(dims) + 3))}"""
 
 
 def map_rows(raw_rows: list[dict]) -> tuple[list[dict], dict]:
     """Baris SQL/Data Agent -> baris standar {segment, usage, viscosity, kl} + ringkasan pemetaan (volume terpetakan,
     volume dilewati per segmen, contoh produk dilewati) untuk audit."""
-    out, skipped, mapped, sample = [], 0.0, 0.0, {}
+    out, skipped, mapped, sample, by_seg = [], 0.0, 0.0, {}, {}
     for r in raw_rows:
         try:
             kl = float(r.get("kl") or 0)
         except (TypeError, ValueError):
             continue
-        k = derive(r.get("segment"), r.get("series"), r.get("product"), r.get("usage"), r.get("viscosity"))
+        k = derive(r.get("segment"), r.get("series"), r.get("product"), r.get("usage"), r.get("viscosity"),
+                   r.get("group"))
         if k is None:
             skipped += kl
-            nm = f"{r.get('segment')} | {r.get('series') or ''} {r.get('product') or ''}".strip()
+            nm = f"{r.get('segment') or r.get('group') or ''} | {r.get('series') or ''} {r.get('product') or ''}".strip()
             sample[nm] = sample.get(nm, 0.0) + kl
             continue
         mapped += kl
+        by_seg[k[0]] = by_seg.get(k[0], 0.0) + kl
         out.append({"segment": k[0], "usage": k[1], "viscosity": k[2], "kl": kl, "month": r.get("month")})
     top = sorted(sample.items(), key=lambda x: -x[1])[:15]
-    return out, {"kl_mapped": mapped, "kl_skipped": skipped, "top_skipped": top}
+    return out, {"kl_mapped": mapped, "kl_skipped": skipped, "top_skipped": top, "kl_by_segment": by_seg}
 
 
 def _cfg() -> dict[str, Any]:
@@ -310,8 +359,7 @@ def _via_sql(cfg: dict, end: date) -> dict[str, Any]:
 
 DA_QUESTION = ("Tampilkan total TOTAL_VOL_KL_APPROVED (kiloliter approved) sell-out per PRODUCT_SEG_GRP, "
                "PRODUCT_SEGMENT, dan PRODUCT_NAME untuk bulan terakhir yang datanya tersedia sampai {end}. Kolom hasil: "
-               "MONTH, SEGMENT (PRODUCT_SEG_GRP), SERIES (PRODUCT_SEGMENT), PRODUCT_NAME, VOLUME_KL. Semua baris, tanpa "
-               "pembulatan.")
+               "MONTH, PRODUCT_SEG_GRP, PRODUCT_SEGMENT, PRODUCT_NAME, VOLUME_KL. Semua baris, tanpa pembulatan.")
 
 
 def _via_data_agent(end: date) -> dict[str, Any]:
@@ -336,17 +384,18 @@ def rows_from_table(table: dict | None) -> dict[str, Any]:
         return next((i for i, c in enumerate(cols) if any(k in c for k in keys) and not any(x in c for x in avoid)),
                     None)
 
-    i_s = find("SEG_GRP", "SEGMENT", avoid=("PRODUCT_SEGMENT", "SERIES"))
+    i_s = find("SEGMENT", avoid=("PRODUCT_SEGMENT", "SERIES", "SEG_GRP"))
+    i_g = find("SEG_GRP", "GROUP")
     i_r, i_p = find("SERIES", "PRODUCT_SEGMENT"), find("PRODUCT_NAME", "PRODUCT", "MATERIAL", avoid=("SEG",))
     i_u, i_v = find("USAGE", "USED"), find("VISC", "SAE")
     i_k, i_m = find("KL", "KILO", "VOLUME", "VOL"), find("MONTH", "BULAN", "PERIOD")
-    if i_s is None or i_k is None or (i_v is None and i_p is None and i_r is None):
+    if i_k is None or (i_v is None and i_p is None and i_r is None):
         return empty
 
     def get(r, i):
         return r[i] if i is not None and i < len(r) else None
 
-    raw = [{"segment": get(r, i_s), "series": get(r, i_r), "product": get(r, i_p), "usage": get(r, i_u),
+    raw = [{"segment": get(r, i_s), "group": get(r, i_g), "series": get(r, i_r), "product": get(r, i_p), "usage": get(r, i_u),
             "viscosity": get(r, i_v), "kl": get(r, i_k), "month": get(r, i_m)} for r in table["rows"]]
     rows, audit = map_rows(raw)
     return {"rows": rows, "month": next((r["month"] for r in raw if r["month"]), None), "audit": audit,

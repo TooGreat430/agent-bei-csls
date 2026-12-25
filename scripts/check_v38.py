@@ -115,6 +115,7 @@ def t_somix(end):
     if tot:
         print(f"Volume terpetakan ke Segmen × Usage × Viskositas oli mesin: {au['kl_mapped']:.4f} KL dari {tot:.4f} KL "
               f"({au['kl_mapped'] / tot * 100:.2f}%)")
+        print("KL per segmen hasil pemetaan:", {k: round(v, 4) for k, v in (au.get("kl_by_segment") or {}).items()})
         print("Produk dilewati terbesar (bukan oli mesin / segmen tak dikenal / tanpa grade di nama):")
         for nm, kl in au.get("top_skipped", []):
             print(f"  {kl:>12.4f} KL  {nm}")
