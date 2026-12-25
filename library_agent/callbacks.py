@@ -365,7 +365,7 @@ def _invocation_events(callback_context: CallbackContext) -> list:
 
 
 INTERNAL_TOOLS = {"periksa_angka", "transfer_to_agent", "daftar_data", "panduan_kerangka", "muat_skill",
-                  "daftar_skill", "list_documents", "cek_biaya_analisis"}
+                  "daftar_skill", "muat_skill_bisnis", "daftar_skill_bisnis", "list_documents", "cek_biaya_analisis"}
 
 
 ERROR_TEXT = ("Mohon maaf, jawaban untuk pertanyaan ini belum selesai disusun. Silakan kirim ulang pertanyaan "

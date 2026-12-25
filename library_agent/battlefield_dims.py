@@ -1,0 +1,350 @@
+"""Dimensi V7 P03D di luar survei Retail × Planogram: KLine CAGR (statis) dan SO Mix (sell-out BigQuery).
+
+KLine CAGR (sumber: KLine2026_CAGRbySegment-Visco.xlsx dari tim MIR, 25 Des 2026; data statis):
+- MCO memakai CAGR ML 2024–2029, PCO & COMMERCIAL memakai KLine 2025–2030 (persen per tahun).
+- Kategori tanpa KLine relevan (mis. MCO 2T, PCO 15W-50) = None — TIDAK diberi proksi; bukti berkurang 1 dimensi.
+
+SO Mix = porsi kiloliter sell-out PTPL satu viskositas di dalam Segmen × Usage-nya (bulan terakhir yang tersedia,
+≤ akhir periode laporan). Diambil dari tabel sell-out Data Agent (SALES_OUT_DAILY) dengan agregasi di BigQuery;
+nama kolom dikenali dari skema tabel (bisa ditimpa settings `so_mix_columns`, mis. "usage=USED_FOR,viscosity=VISCO"). Bila jalur SQL gagal, Data Agent
+sell-out ditanya tabel volume per segment/usage/viscosity; share tetap dihitung kode. Bila semuanya gagal -> {} dan
+laporan menampilkan "—" (tanpa error ke user).
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import logging
+import re
+import time
+from datetime import date, timedelta
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+KLINE_SOURCE = "KLine 2026 CAGR by Segment × Viscosity (MIR PTPL)"
+KLINE_HORIZON = {"MCO": "CAGR ML 2024–2029", "PCO": "KLine 2025–2030", "COMMERCIAL": "KLine 2025–2030"}
+# (segmen, usage, viskositas) -> CAGR % per tahun; None = KLine tidak relevan / tidak tersedia
+KLINE_CAGR: dict[tuple[str, str, str], float | None] = {
+    ("MCO", "AUTOMATIC", "10W-30"): 3.0,
+    ("MCO", "AUTOMATIC", "10W-40"): 2.2,
+    ("MCO", "AUTOMATIC", "20W-40"): -2.0,
+    ("MCO", "MANUAL", "10W-30"): 3.0,
+    ("MCO", "MANUAL", "10W-40"): 2.2,
+    ("MCO", "MANUAL", "20W-50"): -1.7,
+    ("MCO", "MANUAL", "2T"): None,
+    ("MCO", "MANUAL", "5W-30"): 15.3,
+    ("PCO", "GASOLINE", "0W-20"): 23.3,
+    ("PCO", "GASOLINE", "10W-40"): 1.3,
+    ("PCO", "GASOLINE", "15W-40"): -5.3,
+    ("PCO", "GASOLINE", "15W-50"): None,
+    ("PCO", "GASOLINE", "20W-50"): -11.9,
+    ("PCO", "GASOLINE", "40"): -18.7,
+    ("PCO", "GASOLINE", "5W-30"): 15.2,
+    ("COMMERCIAL", "DIESEL", "15W-40"): 8.9,
+    ("COMMERCIAL", "DIESEL", "40"): -4.1,
+}
+KLINE_GAP_NOTE = {"2T": "KLine 4T tidak relevan untuk 2T"}
+
+SEGMENTS = ("MCO", "PCO", "COMMERCIAL")
+DEFAULT_SO_TABLE = "ptpl-curated-prd.DATAMART.SALES_OUT_DAILY"
+CACHE_TTL = 24 * 3600
+COLUMN_CANDIDATES = {
+    "segment": ["SEGMENT", "SEGMENT_PRODUCT", "PRODUCT_SEGMENT_GROUP", "SEGMENT_NAME", "BUSINESS_SEGMENT",
+                "PRODUCT_SEG_GRP", "MARKET_SEGMENT"],
+    "usage": ["USED_FOR", "USAGE", "PRODUCT_USAGE", "USED", "APPLICATION", "SUB_SEGMENT"],
+    "viscosity": ["VISCOSITY", "VISCO", "SAE", "VISCOSITY_GRADE", "SAE_GRADE"],
+    "volume": ["TOTAL_VOL_KL_APPROVED", "VOL_KL_APPROVED", "KILOLITER_APPROVED", "KL_APPROVED",
+               "TOTAL_VOL_KL_DELIVERED", "VOL_KL_DELIVERED", "TOTAL_VOL_KL", "VOLUME_KL"],
+    "date": ["DT_PR", "DATE", "TRANSACTION_DATE"],
+    "product": ["PRODUCT_NAME", "MATERIAL_NAME", "PRODUCT"],
+}
+_MEM: dict[str, tuple[float, dict]] = {}
+
+
+# --------------------------------------------------------------------------
+# Normalisasi kunci
+# --------------------------------------------------------------------------
+def norm_visc(v: Any) -> str:
+    """'10W40' / '10w-40' / 'SAE 40' / '40.0' -> '10W-40' / '40'; '2T'/'2-T' -> '2T'."""
+    s = re.sub(r"\s+", "", str(v or "").upper()).replace("SAE", "")
+    if not s or s in ("NONE", "NAN", "-", "—"):
+        return ""
+    if re.fullmatch(r"2-?T", s):
+        return "2T"
+    m = re.fullmatch(r"(\d{1,2})W-?(\d{2})", s)
+    if m:
+        return f"{int(m.group(1))}W-{m.group(2)}"
+    m = re.fullmatch(r"(\d{2})(\.0+)?", s)
+    if m:
+        return m.group(1)
+    return s
+
+
+def norm_seg(v: Any) -> str:
+    s = str(v or "").upper().strip()
+    if "MCO" in s or "MOTOR" in s:
+        return "MCO"
+    if "PCO" in s or "PASSENGER" in s:
+        return "PCO"
+    if "COMMERCIAL" in s or "CVO" in s or "HDDEO" in s or "COMM" in s:
+        return "COMMERCIAL"
+    return s
+
+
+def norm_usage(v: Any) -> str:
+    s = str(v or "").upper().strip()
+    if "MATIC" in s or "AUTO" in s or "SCOOTER" in s:
+        return "AUTOMATIC"
+    if "MANUAL" in s or "BEBEK" in s or "SPORT" in s:
+        return "MANUAL"
+    if "GASOLINE" in s or "BENSIN" in s:
+        return "GASOLINE"
+    if "DIESEL" in s:
+        return "DIESEL"
+    return s
+
+
+def key(seg: Any, usage: Any, visc: Any) -> tuple[str, str, str]:
+    return norm_seg(seg), norm_usage(usage), norm_visc(visc)
+
+
+# --------------------------------------------------------------------------
+# KLine
+# --------------------------------------------------------------------------
+def kline(seg: Any, usage: Any, visc: Any) -> dict[str, Any]:
+    """{'cagr': % | None, 'horizon': str, 'known': bool, 'gap': str|None}."""
+    k = key(seg, usage, visc)
+    known = k in KLINE_CAGR
+    cagr = KLINE_CAGR.get(k)
+    gap = None
+    if cagr is None:
+        gap = KLINE_GAP_NOTE.get(k[2]) or ("KLine tidak tersedia untuk kategori ini" if known
+                                           else "Kategori tidak ada di tabel KLine")
+    return {"cagr": cagr, "horizon": KLINE_HORIZON.get(k[0], "KLine"), "known": known, "gap": gap}
+
+
+def kline_max_abs() -> float:
+    return max(abs(v) for v in KLINE_CAGR.values() if v is not None)
+
+
+def kline_range() -> tuple[float, float]:
+    vals = [v for v in KLINE_CAGR.values() if v is not None]
+    return min(vals), max(vals)
+
+
+# --------------------------------------------------------------------------
+# SO Mix
+# --------------------------------------------------------------------------
+def shares_from_rows(rows: list[dict]) -> dict[tuple[str, str, str], float]:
+    """rows: [{segment, usage, viscosity, kl}] -> {(seg, usage, visc): % kiloliter dalam Segmen × Usage}."""
+    vol: dict[tuple[str, str, str], float] = {}
+    for r in rows:
+        try:
+            kl = float(r.get("kl") or 0)
+        except (TypeError, ValueError):
+            continue
+        k = key(r.get("segment"), r.get("usage"), r.get("viscosity"))
+        if not k[0] or not k[1] or not k[2] or kl <= 0:
+            continue
+        vol[k] = vol.get(k, 0.0) + kl
+    tot: dict[tuple[str, str], float] = {}
+    for (s, u, _), v in vol.items():
+        tot[(s, u)] = tot.get((s, u), 0.0) + v
+    return {k: v / tot[(k[0], k[1])] * 100 for k, v in vol.items() if tot.get((k[0], k[1]))}
+
+
+def _pick(cols: set[str], kind: str, override: dict) -> str | None:
+    want = override.get(kind)
+    if want and str(want).upper() in cols:
+        return str(want).upper()
+    return next((c for c in COLUMN_CANDIDATES[kind] if c in cols), None)
+
+
+def resolve_columns(cols: set[str], override: dict | None = None) -> dict[str, str | None]:
+    override = {k: v for k, v in (override or {}).items() if v}
+    got = {k: _pick(cols, k, override) for k in COLUMN_CANDIDATES}
+    return got
+
+
+def _ident(name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name or ""):
+        raise ValueError("nama kolom tidak valid")
+    return name
+
+
+def build_sql(table: str, cols: dict[str, str | None]) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]+", table):
+        raise ValueError("nama tabel tidak valid")
+    if not (cols.get("segment") and cols.get("usage") and cols.get("volume") and cols.get("date")):
+        raise ValueError("kolom wajib tidak ditemukan")
+    if cols.get("viscosity"):
+        visc = f"CAST({_ident(cols['viscosity'])} AS STRING)"
+    elif cols.get("product"):
+        visc = (f"REGEXP_EXTRACT(UPPER(CAST({_ident(cols['product'])} AS STRING)), "
+                r"r'(\d{1,2}W-?\d{2}|SAE ?\d{2}|\b2T\b)')")
+    else:
+        raise ValueError("kolom viskositas tidak ditemukan")
+    d = _ident(cols["date"])
+    return f"""
+WITH src AS (
+  SELECT DATE_TRUNC(DATE({d}), MONTH) AS m,
+         UPPER(TRIM(CAST({_ident(cols['segment'])} AS STRING))) AS segment,
+         UPPER(TRIM(CAST({_ident(cols['usage'])} AS STRING))) AS usage,
+         UPPER(TRIM({visc})) AS viscosity,
+         SAFE_CAST({_ident(cols['volume'])} AS FLOAT64) AS kl
+  FROM `{table}`
+  WHERE DATE({d}) BETWEEN @start AND @end
+),
+last AS (SELECT MAX(m) AS m FROM src WHERE kl > 0)
+SELECT CAST(s.m AS STRING) AS month, s.segment, s.usage, s.viscosity, SUM(s.kl) AS kl
+FROM src s JOIN last USING (m)
+GROUP BY 1, 2, 3, 4"""
+
+
+def _cfg() -> dict[str, Any]:
+    from .config import live
+
+    return {"table": (live("so_mix_table") or live("rfm_table") or DEFAULT_SO_TABLE).strip(),
+            "columns": parse_columns(live("so_mix_columns"))}
+
+
+def parse_columns(text: Any) -> dict[str, str]:
+    """'segment=SEGMENT, usage=USED_FOR' -> {'segment': 'SEGMENT', 'usage': 'USED_FOR'}."""
+    if isinstance(text, dict):
+        return {str(k).lower(): str(v).upper() for k, v in text.items() if v}
+    out = {}
+    for part in str(text or "").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            if k.strip().lower() in COLUMN_CANDIDATES and v.strip():
+                out[k.strip().lower()] = v.strip().upper()
+    return out
+
+
+def _via_sql(cfg: dict, end: date) -> dict[str, Any]:
+    from google.cloud import bigquery
+
+    from .clients import bigquery_client
+
+    client = bigquery_client()
+    cols = {f.name.upper() for f in client.get_table(cfg["table"]).schema}
+    picked = resolve_columns(cols, cfg["columns"])
+    sql = build_sql(cfg["table"], picked)
+    params = [bigquery.ScalarQueryParameter("start", "DATE", end - timedelta(days=400)),
+              bigquery.ScalarQueryParameter("end", "DATE", end)]
+    job = client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params))
+    rows = [dict(r.items()) for r in job.result(page_size=20000)]
+    return {"rows": rows, "month": (rows[0].get("month") if rows else None), "columns": picked,
+            "source": f"BigQuery {cfg['table'].split('.')[-1]}"}
+
+
+DA_QUESTION = ("Tampilkan total volume kiloliter sell-out per SEGMENT, USAGE (used for), dan VISCOSITY untuk bulan "
+               "terakhir yang datanya tersedia sampai {end}. Kolom hasil: MONTH, SEGMENT, USAGE, VISCOSITY, VOLUME_KL. "
+               "Tanpa pembulatan.")
+
+
+def _via_data_agent(end: date) -> dict[str, Any]:
+    from . import data_agent
+    from .config import settings
+
+    agent = getattr(settings, "data_agent_sellout", "") or ""
+    if not agent:
+        raise RuntimeError("Data Agent sell-out belum dikonfigurasi")
+    res = data_agent.ask(DA_QUESTION.format(end=end.isoformat()), agent=agent)
+    return rows_from_table(next((t for t in res.get("tables", []) if t.get("rows")), None))
+
+
+def rows_from_table(table: dict | None) -> dict[str, Any]:
+    """Tabel Data Agent -> rows standar (kolom dikenali dari nama)."""
+    if not table:
+        return {"rows": [], "month": None, "source": "Data Agent sell-out"}
+    cols = [str(c).upper() for c in table["columns"]]
+
+    def find(*keys):
+        return next((i for i, c in enumerate(cols) if any(k in c for k in keys)), None)
+
+    i_s, i_u, i_v = find("SEGMENT"), find("USAGE", "USED"), find("VISC", "SAE")
+    i_k, i_m = find("KL", "KILO", "VOLUME", "VOL"), find("MONTH", "BULAN", "PERIOD")
+    if None in (i_s, i_u, i_v, i_k):
+        return {"rows": [], "month": None, "source": "Data Agent sell-out"}
+    rows = [{"segment": r[i_s], "usage": r[i_u], "viscosity": r[i_v], "kl": r[i_k],
+             "month": r[i_m] if i_m is not None else None} for r in table["rows"]]
+    return {"rows": rows, "month": next((r["month"] for r in rows if r["month"]), None),
+            "source": "Data Agent sell-out"}
+
+
+def _cache_blob(cfg: dict, end: date):
+    from .clients import storage_client
+    from .config import _internal, settings
+
+    tag = re.sub(r"[^A-Za-z0-9]", "_", f"{cfg['table']}_{end.isoformat()}")
+    return storage_client().bucket(settings.bucket).blob(_internal(f"so_mix_cache/{tag}.json.gz"))
+
+
+def so_mix(period_end: Any, timeout_s: float = 45) -> dict[str, Any]:
+    """{'shares': {(seg, usage, visc): %}, 'month': 'YYYY-MM-DD', 'source': str} atau {} bila tidak tersedia.
+
+    Tidak pernah melempar error: semua kegagalan dicatat di log dan menghasilkan {}.
+    """
+    try:
+        end = date.fromisoformat(str(period_end)[:10])
+    except ValueError:
+        end = date.today()
+    try:
+        cfg = _cfg()
+    except Exception:  # noqa: BLE001
+        cfg = {"table": DEFAULT_SO_TABLE, "columns": {}}
+    mkey = f"{cfg['table']}|{end}"
+    hit = _MEM.get(mkey)
+    if hit and time.time() - hit[0] < CACHE_TTL:
+        return hit[1]
+    blob = None
+    try:
+        blob = _cache_blob(cfg, end)
+        if blob.exists():
+            blob.reload()
+            if time.time() - blob.updated.timestamp() < CACHE_TTL:
+                raw = json.loads(gzip.decompress(blob.download_as_bytes()))
+                out = _pack(raw)
+                _MEM[mkey] = (time.time(), out)
+                return out
+    except Exception:  # noqa: BLE001
+        logger.warning("Cache SO mix tidak terbaca", exc_info=True)
+    raw = _fetch_with_timeout(cfg, end, timeout_s)
+    out = _pack(raw)
+    if out:
+        _MEM[mkey] = (time.time(), out)
+        try:
+            if blob is not None:
+                blob.upload_from_string(gzip.compress(json.dumps(raw, default=str).encode()),
+                                        content_type="application/gzip")
+        except Exception:  # noqa: BLE001
+            logger.warning("Cache SO mix gagal disimpan", exc_info=True)
+    return out
+
+
+def _fetch_with_timeout(cfg: dict, end: date, timeout_s: float) -> dict[str, Any]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    for name, fn in (("sql", lambda: _via_sql(cfg, end)), ("data_agent", lambda: _via_data_agent(end))):
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            raw = pool.submit(fn).result(timeout=timeout_s)
+            sh = shares_from_rows(raw.get("rows") or [])
+            if any(k[0] in SEGMENTS for k in sh):  # kolom segmen benar bila nilainya MCO/PCO/COMMERCIAL
+                logger.info("SO mix via %s: %d baris, bulan %s", name, len(raw["rows"]), raw.get("month"))
+                return raw
+            logger.warning("SO mix via %s kosong / kolom tidak cocok: %s", name, raw.get("columns"))
+        except Exception:  # noqa: BLE001
+            logger.warning("SO mix via %s gagal", name, exc_info=True)
+        finally:
+            pool.shutdown(wait=False)
+    return {}
+
+
+def _pack(raw: dict) -> dict[str, Any]:
+    shares = shares_from_rows(raw.get("rows") or [])
+    if not shares:
+        return {}
+    return {"shares": shares, "month": str(raw.get("month") or "")[:7], "source": raw.get("source") or "sell-out"}

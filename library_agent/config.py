@@ -74,6 +74,9 @@ class Settings:
     rfm_series_column: str = field(default_factory=lambda: _env("LIB_RFM_SERIES_COLUMN", "PRODUCT_SEGMENT"))
     rfm_exclude_pattern: str = field(default_factory=lambda: _env("LIB_RFM_EXCLUDE_PATTERN", "MEDITRAN SX BIO"))
     rfm_cutoff: str = field(default_factory=lambda: _env("LIB_RFM_CUTOFF", "2026-09"))
+    # --- SO Mix Battlefield P03D (sell-out; kosong = tabel rfm_table, kolom dikenali dari skema) ------
+    so_mix_table: str = field(default_factory=lambda: _env("LIB_SO_MIX_TABLE", ""))
+    so_mix_columns: str = field(default_factory=lambda: _env("LIB_SO_MIX_COLUMNS", ""))  # "segment=SEGMENT,usage=USED_FOR,..."
     rfm_footer_credit: str = field(default_factory=lambda: _env("LIB_RFM_FOOTER_CREDIT",
                                                                 "Prepared with Marketing Insight Assistant"))
     rfm_time_budget: int = field(default_factory=lambda: int(_env("LIB_RFM_TIME_BUDGET", "300")))
@@ -144,6 +147,10 @@ class Settings:
     # Cadangan saat kapasitas model penuh (429/503), urut dicoba: "model@lokasi"
     model_fallbacks: tuple = field(default_factory=lambda: tuple(x.strip() for x in _env(
         "LIB_MODEL_FALLBACKS", "pro@global,fast@global").split(",") if x.strip()))   # "pro"/"fast" = LIB_MODEL_PRO/FAST
+
+    # --- Riset web (skill trend-research; Gemini + Google Search grounding) — AKTIF secara default ----
+    web_research_enabled: bool = field(default_factory=lambda: _env("LIB_WEB_RESEARCH_ENABLED", "true").lower()
+                                       in ("1", "true", "ya", "yes", "on"))
 
     # --- Code Execution (analisis file berbasis kode) — MATI secara default ------------
     code_execution_enabled: bool = field(default_factory=lambda: _env("LIB_CODE_EXECUTION_ENABLED", "false").lower()
@@ -224,6 +231,7 @@ RUNTIME_KEYS: dict[str, type] = {
     "budget_monthly_usd": float,
     "budget_warn_pct": float,
     "budget_block_scope": str,
+    "web_research_enabled": bool,
     "code_execution_enabled": bool,
     "code_execution_users": CaseList,
     "code_execution_max_steps": int,
@@ -253,6 +261,8 @@ RUNTIME_KEYS: dict[str, type] = {
     "rfm_series_column": str,
     "rfm_exclude_pattern": str,
     "rfm_cutoff": str,
+    "so_mix_table": str,
+    "so_mix_columns": str,
     "rfm_footer_credit": str,
     "rfm_time_budget": int,
     "rfm_narrative_timeout": int,

@@ -7,9 +7,9 @@ lalu tiga bagian audiens dengan halaman pemisah:
     Brand Owner/Marketing P04 battlefield nasional · P05 arsitektur harga kompetitor · P06A/B white space + foto SKU
                          produk sorotan · P07–P09 per segmen (head-to-head, second tier, matriks) · P10 momentum
     Sales Regional       P11 regional battlefield · P12 prioritas produk per SR · P13 action matrix · P14 validasi
-Semua angka dari battlefield_data (dihitung kode). Dimensi V7 yang tidak ada di sumber survei (KLine CAGR, sellout mix)
-tidak dipakai: indeks prioritas memakai 4 dimensi yang tersedia (bobot exposure, risiko harga, ekonomi, planogram) dan
-daya tarik portofolio memakai proksi planogram (ukuran + pertumbuhan exposure) — ditulis jelas di halaman.
+Semua angka dari battlefield_data (dihitung kode). P03D/P03E memakai 5 dimensi V7: KLine CAGR (tabel statis
+battlefield_dims) + SO Mix (sell-out BigQuery) + risiko harga, ekonomi, planogram (survei). Dimensi tanpa bukti
+ditampilkan "—" (tanpa proksi) dan mengurangi kelengkapan bukti x/5; sumbu Y P03E = 50% skor CAGR + 50% skor SO Mix.
 Foto SKU mengikuti produk yang di-highlight (unggahan user -> pustaka -> Visual Merchandiser, lihat product_images);\nharga kartu = harga/L survei.
 """
 from __future__ import annotations
@@ -19,6 +19,7 @@ import logging
 from typing import Any
 
 from .battlefield_data import STATUS_CLS
+from .battlefield_dims import KLINE_SOURCE
 from .planogram_report import OWNERS, _CARD, _cards, av, clean_narrative, delta_cell, gap, num, pct
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,40 @@ def idx(v: Any) -> str:
     return "—" if v is None else num(v)
 
 
+def so_pct(v: Any) -> str:
+    """SO Mix apa adanya (2 desimal dari kode), tanpa pembulatan tampilan."""
+    from .visual_report.theme import fmt
+
+    return "—" if v is None else fmt(v, unit="%")
+
+
+def kline_cell(r: dict) -> str:
+    cg = r.get("kline_cagr")
+    if cg is None:
+        return "—"
+    return (f"{cg:+.1f}%".replace(".", ",").replace("-", "−") + f" · {r.get('kline_horizon') or 'KLine'}")
+
+
+def evidence_cell(r: dict) -> str:
+    cov = f"{r.get('coverage')}/{r.get('coverage_max', 5)}"
+    return f"{cov} · gap — {r['evidence_gap']}" if r.get("evidence_gap") else cov
+
+
+def bubble(r: dict) -> float:
+    """Ukuran gelembung matriks = SO Mix; bila SO Mix tidak tersedia, outlet PTPL."""
+    return r["so_mix"] if r.get("so_mix") is not None else float(r.get("ptpl_carry") or 0)
+
+
+def attr_note(prios: list[dict]) -> str:
+    base = ("Sumbu Y (daya tarik) = 50% skor CAGR bertanda (KLine, min–maks tabel KLine) + 50% skor SO Mix. "
+            "Sumbu X (posisi kompetitif) = 100 − rata-rata risiko harga, ekonomi, dan planogram. Ukuran = SO Mix. "
+            "Bila salah satu dimensi tidak tersedia, sumbu Y memakai dimensi yang ada.")
+    if any(r.get("attr_proxy") for r in prios):
+        base += (" Kategori tanpa KLine maupun SO Mix memakai proksi planogram (50% ukuran exposure + 50% pertumbuhan "
+                 "exposure) dan diberi tanda pada tabel P03D.")
+    return base + " Relatif terhadap portofolio yang dianalisis."
+
+
 def _cards_raw(items: list[dict]) -> dict[str, Any]:
     return {"type": "insights", "items": items}
 
@@ -269,23 +304,113 @@ def _sec_rows(rows: list[dict]) -> list[dict]:
     return rows or [{"cells": [{"t": "Tidak ada data pada periode ini", "cls": "fl"}]}]
 
 
-def _paged(base: dict, head: list[dict], sections: list[tuple], tail: list[dict], max_rows: int = 26,
+# Ukuran halaman A4 lanskap (pt) — sama untuk HTML (297×210 mm), PDF, dan PPTX (841,89 × 595,28 pt).
+PAGE_W_PT = 841.89 - 2 * 25.5          # lebar isi
+BODY_PT = 462.0                        # tinggi isi HTML (210 mm − padding − header − footer), terkecil dari 3 format
+GAP_PT = 3.75                          # jarak antar-blok (flex gap 5 px)
+CHAR_PT = 2.75                         # lebar rata-rata 1 karakter teks tabel (Arial ±5,3 pt)
+_GRID = {"g2": [1, 1], "g3": [1, 1, 1], "g4": [1, 1, 1, 1], "g5": [1] * 5, "g-6040": [0.6, 0.4], "g-4060": [0.4, 0.6]}
+_CHART = {"lg": 157.5, "sm": 82.5, "xl": 210.0, "": 112.5}
+
+
+def _lines(text: Any, width: float, char_pt: float = CHAR_PT) -> int:
+    n = len(str(text or ""))
+    return max(1, -(-int(n * char_pt) // max(int(width), 1)))
+
+
+def _row_h(cells: list, widths: list[float], header: bool = False) -> float:
+    """Tinggi baris (pt) dari jumlah baris teks terpanjang; `widths` = lebar kolom dalam pt."""
+    most = 1
+    for c, cw in zip(cells, widths):
+        t = c.get("t") if isinstance(c, dict) else c
+        most = max(most, _lines(t, cw - 6, 2.6 if header else CHAR_PT))
+    return max(10.5, 4 + most * 7.2)   # HTML: 1 baris ±15 px, 2 baris ±25 px
+
+
+def _table_parts(cols: list, rows: list, w: float) -> tuple[float, list[float]]:
+    """(tinggi header + pinggiran, tinggi tiap baris) untuk tabel lebar-otomatis (HTML & PPTX `auto`)."""
+    from .ptpl_design import auto_widths
+
+    ws = auto_widths(cols, rows, w)
+    head = _row_h([str(c).upper() for c in cols], ws, header=True) + 6
+    hs = [10.5 if isinstance(r, dict) and r.get("cls") == "seg" else
+          _row_h((r.get("cells") if isinstance(r, dict) else r) or [], ws) for r in rows]
+    return head, hs
+
+
+def _table_h(b: dict, w: float) -> float:
+    head, hs = _table_parts(b.get("columns") or [], b.get("rows") or [], w)
+    return head + sum(hs)
+
+
+def _est(b: dict, w: float = PAGE_W_PT) -> float:
+    """Perkiraan tinggi blok (pt), mengikuti ukuran renderer (ptpl_design) agar halaman terisi penuh tanpa luber."""
+    t = b.get("type")
+    if t == "sec":
+        return 15
+    if t == "sub":
+        return 11
+    if t == "kpis":
+        return 63 if b.get("items") else 0
+    if t == "chart":
+        return _CHART.get(b.get("size", ""), _CHART[""]) + 4
+    if t == "table":
+        return _table_h(b, w)
+    if t in ("insights", "cards"):
+        return sum(22 + (int(len(str(i.get("body", ""))) * 3.0 / max(w - 10, 40)) + 1) * 7.2 + 3
+                   for i in b.get("items") or [])
+    if t == "note":
+        return 4 + _lines(b.get("text"), w, 2.5) * 8
+    if t == "text":
+        return 4 + _lines(b.get("text"), w, 3.0) * 8
+    if t == "products":
+        return 195
+    if t == "grid":
+        ratios = _GRID.get(b.get("cols", "g2"), [1, 1])
+        kids = b.get("children") or []
+        total = w - 5 * (len(kids) - 1)
+        rs = sum(ratios[:len(kids)]) or 1
+        return max([sum(_est(x, total * ratios[i % len(ratios)] / rs) for x in col)
+                    for i, col in enumerate(kids)] or [0]) + 2
+    return 12
+
+
+def _paged(base: dict, head: list[dict], sections: list[tuple], tail: list[dict], max_rows: int = 0,
            head_rows: int = 0) -> list[dict]:
-    """Bagi tabel panjang ke beberapa halaman (PPTX tidak bisa menyusutkan isi)."""
-    pages, cur, used = [], list(head), head_rows
+    """Isi halaman sampai penuh berdasarkan perkiraan tinggi (pt); halaman lanjutan hanya bila halaman benar-benar
+    penuh. `max_rows`/`head_rows` dipertahankan demi kompatibilitas (tidak dipakai lagi)."""
+    w = PAGE_W_PT
+    pages, cur = [], list(head)
+    used = sum(_est(x, w) + GAP_PT for x in head)
     for title, acc, cols, widths, rows in sections:
         rows, i = _sec_rows(rows), 0
+        head_h, hs = _table_parts(cols, rows, w)   # perkiraan dgn lebar otomatis seluruh baris
+        fixed = 15 + 2 * GAP_PT + head_h
         while i < len(rows):
-            room = max_rows - used - 2
-            if room < 4 and cur:
+            room, n, h = BODY_PT - used - fixed, 0, 0.0
+            while i + n < len(rows) and h + hs[i + n] <= room:
+                h += hs[i + n]
+                n += 1
+            if n < min(3, len(rows) - i) and cur:      # sisa ruang terlalu kecil -> halaman baru
                 pages.append(cur)
-                cur, used, room = [], 0, max_rows - 2
-            part = rows[i:i + room]
+                cur, used = [], 0.0
+                continue
+            n = max(n, 1)
+            h = sum(hs[i:i + n])
             cur += [{"type": "sec", "title": title + (" (lanjutan)" if i else ""), "acc": acc},
-                    {"type": "table", "columns": cols, "widths": widths, "rows": part}]
-            used += len(part) + 3
-            i += len(part)
-    pages.append(cur + tail)
+                    {"type": "table", "columns": cols, "widths": widths, "rows": rows[i:i + n], "auto": True}]
+            used += fixed + h
+            i += n
+    for j, blk in enumerate(tail):
+        hb = _est(blk, w) + GAP_PT
+        keep = hb + (_est(tail[j + 1], w) + GAP_PT if blk.get("type") == "sec" and j + 1 < len(tail) else 0)
+        if cur and used + keep > BODY_PT:                # judul bagian tidak ditinggal sendirian di bawah
+            pages.append(cur)
+            cur, used = [], 0.0
+        cur.append(blk)
+        used += hb
+    if cur or not pages:
+        pages.append(cur)
     out = []
     for j, blocks in enumerate(pages):
         p = {**base, "blocks": blocks}
@@ -583,30 +708,43 @@ def _p_clevel(ds, narr, x) -> list[dict]:  # noqa: C901
                                                       "KIMAP yang sama; perbandingan waktu tidak membuktikan sebab-akibat. "
                                                       "White space bukan otomatis rekomendasi peluncuran."}]})
 
-    # P03D prioritas management
-    prow = [{"cells": [{"t": seg(r["segmen"]), "cls": "nm"}, r["usage"].title(), r["viscosity"], num(r["ptpl_carry"]),
-                       idx(r["idx_imp"]), idx(r["idx_price"]), idx(r["idx_eco"]), idx(r["idx_plan"]),
-                       {"t": idx(r["priority"]), "cls": BAND_CLS.get(r["band"], "")},
-                       {"t": r["band"], "cls": BAND_CLS.get(r["band"], "")}, r["reading"], f"{r['coverage']}/4"]}
+    # P03D prioritas management (5 dimensi V7: KLine, SO Mix, risiko harga/ekonomi/planogram)
+    som = ds.get("so_mix") or {}
+    so_src = (f"SO Mix {som.get('source')} bulan {som.get('month')}" if som.get("available")
+              else "SO Mix belum tersedia pada penarikan ini (ditampilkan —, bukti berkurang)")
+    prow = [{"cells": [{"t": seg(r["segmen"]), "cls": "nm"}, r["usage"].title(), r["viscosity"], kline_cell(r),
+                       so_pct(r.get("so_mix")), idx(r.get("idx_dyn")), idx(r.get("idx_so")), idx(r["idx_price"]),
+                       idx(r["idx_eco"]), idx(r["idx_plan"]),
+                       {"t": f"{r['band']} · {idx(r['priority'])}", "cls": BAND_CLS.get(r["band"], "")},
+                       r.get("action") or r["reading"], evidence_cell(r)]}
             for r in prios]
     acts = [{"tone": BAND_TONE.get(r["band"], "ib"), "label": f"{r['band']} · {idx(r['priority'])}", "title": r["label"],
-             "body": f"{r['reading']}. Outlet PTPL {num(r['ptpl_carry'])}; risiko harga {idx(r['idx_price'])}, ekonomi "
-                     f"{idx(r['idx_eco'])}, planogram {idx(r['idx_plan'])}."} for r in prios[:4]]
+             "body": f"{r['reading']}. Risiko harga {idx(r['idx_price'])}, ekonomi {idx(r['idx_eco'])}, planogram "
+                     f"{idx(r['idx_plan'])}; bukti {r.get('coverage')}/{r.get('coverage_max', 5)}."} for r in prios[:4]]
     pages += _paged({**common, "kicker": "P03D · MANAGEMENT PRIORITY · LANGKAH 4",
                      "title": (f"Prioritas pertama: {prios[0]['label']} ({prios[0]['band']})" if prios
                                else "Prioritas management"),
-                     "sub": "Indeks prioritas relatif per Segmen × Usage × Kategori — semakin tinggi, semakin mendesak"},
-                    [_cards_raw([{"tone": "ib", "label": "FORMULA TRANSPARAN", "title":
-                                  "Indeks prioritas = rata-rata indeks dimensi yang tersedia, dinormalisasi ke nilai tertinggi (100)",
-                                  "body": "Bobot exposure = outlet PTPL di kategori. Risiko harga = rata-rata (tertimbang outlet "
-                                          "PTPL) kekurangan keunggulan harga; risiko ekonomi = kekurangan margin/L; risiko "
-                                          f"planogram = kekurangan rasio carry terhadap {ds['ratio_line']:g}% + gap AV negatif. "
-                                          "Skala: P1 ≥ 75 · P2 55–74 · P3 35–54 · P4 < 35. KLine CAGR & sellout mix tidak "
-                                          "termasuk (bukan bagian sumber data survei)."}])],
-                    [("Indeks per kategori", pa, ["Segmen", "Usage", "Kategori", "Outlet PTPL", "Bobot exposure",
-                                                  "Risiko harga", "Risiko ekonomi", "Risiko planogram", "Indeks", "Skala",
-                                                  "Bacaan strategis", "Bukti"],
-                      [0.8, 0.8, 0.7, 0.7, 0.7, 0.7, 0.7, 0.8, 0.5, 0.5, 2.4, 0.4], prow)],
+                     "sub": "Indeks prioritas relatif per Segmen × Usage × Kategori dari 5 dimensi — semakin tinggi, "
+                            "semakin mendesak"},
+                    [_cards_raw([
+                        {"tone": "ib", "label": "FORMULA TRANSPARAN", "title":
+                         "Indeks prioritas = rata-rata 5 indeks dimensi yang tersedia, dinormalisasi ke nilai tertinggi "
+                         "kategori dengan bukti ≥ 4/5 (= 100)",
+                         "body": "01 Dinamika pasar = |KLine CAGR| ÷ |CAGR| terbesar (arah dibaca terpisah; MCO = CAGR ML "
+                                 "2024–2029, PCO/Commercial = KLine 2025–2030). 02 Kepentingan SO = SO Mix ÷ SO Mix "
+                                 "tertinggi; SO Mix = porsi kiloliter sell-out dalam Segmen × Usage (bobot bisnis, bukan "
+                                 "volume absolut). 03 Risiko harga customer, 04 risiko ekonomi outlet (margin/L), 05 risiko "
+                                 f"planogram (rasio carry terhadap {ds['ratio_line']:g}% + gap AV) — rata-rata tertimbang "
+                                 "outlet PTPL. Dimensi tanpa bukti tidak diberi proksi. Skala: P1 75–100 · P2 55–74 · "
+                                 "P3 35–54 · P4 < 35."},
+                        {"tone": "iw" if not som.get("available") else "ig", "label": "SUMBER DIMENSI",
+                         "title": "KLine statis (MIR) · SO Mix dari sell-out BigQuery",
+                         "body": f"KLine: {KLINE_SOURCE}. {so_src}. Risiko: survei Retail × Planogram {pa}."}])],
+                    [("Indeks per kategori", pa, ["Segmen", "Usage", "Kategori", "KLine CAGR (nilai / horizon)",
+                                                  "SO Mix (dalam segmen)", "Indeks dinamika", "Indeks kepentingan SO",
+                                                  "Risiko harga", "Risiko ekonomi", "Risiko planogram",
+                                                  "Indeks prioritas", "Bacaan strategis", "Kelengkapan bukti"],
+                      [0.55, 0.6, 0.55, 0.95, 0.6, 0.55, 0.6, 0.5, 0.5, 0.55, 0.6, 3.3, 1.0], prow)],
                     ([{"type": "sec", "title": "Actionable insights", "acc": "prioritas tertinggi"},
                       {"type": "grid", "cols": "g4", "children": [[_cards_raw([a])] for a in acts]}] if acts else []) +
                     [{"type": "note", "text": "Alat prioritisasi relatif, bukan model kausal. Kategori white space tidak diberi "
@@ -619,7 +757,7 @@ def _p_clevel(ds, narr, x) -> list[dict]:  # noqa: C901
         mat = {"type": "matrix", "xTitle": "Posisi kompetitif (100 − rata-rata risiko)", "yTitle": "Daya tarik battlefield",
                "xUnit": "", "yUnit": "", "xLine": 50, "yLine": 50,
                "quadrants": ["INVESTASI / PERLUAS", "PERBAIKI LALU INVESTASI", "EFISIENSI / PANTAU", "PERTAHANKAN / SELEKTIF"],
-               "points": [{"label": r["label"][:22], "x": r["position"], "y": r["attractiveness"], "size": r["ptpl_carry"],
+               "points": [{"label": r["label"][:22], "x": r["position"], "y": r["attractiveness"], "size": bubble(r),
                            "color": BAND_COLOR.get(r["band"], BAND_COLOR["P4"])}
                           for r in pts]}
         quad = {"INVESTASI / PERLUAS": [], "PERBAIKI LALU INVESTASI": [], "PERTAHANKAN / SELEKTIF": [],
@@ -638,15 +776,13 @@ def _p_clevel(ds, narr, x) -> list[dict]:  # noqa: C901
                       "sub": "P03D menjawab “seberapa mendesak?” → P03E menjawab “posisi strategis apa yang paling logis?”",
                       "blocks": [{"type": "grid", "cols": "g-6040", "children": [
                           [{"type": "sec", "title": "Matriks portofolio (GE/McKinsey-style, disesuaikan data survei)",
-                            "acc": "ukuran = outlet PTPL · warna = skala prioritas"},
+                            "acc": ("ukuran = SO Mix" if som.get("available") else "ukuran = outlet PTPL")
+                                   + " · warna = skala prioritas"},
                            {"type": "chart", "size": "xl", "spec": mat}],
                           [{"type": "sec", "title": "Arketipe strategis"},
                            _cards_raw([{"tone": tones[q], "label": q, "title": ", ".join(v[:4]) or "—", "body": desc[q]}
                                        for q, v in quad.items()])]]},
-                                 {"type": "note", "text": "Daya tarik battlefield = 50% ukuran exposure kategori + 50% "
-                                                          "pertumbuhan exposure antar periode (proksi dari survei planogram, "
-                                                          "bukan KLine). Posisi kompetitif = 100 − rata-rata risiko harga, "
-                                                          "ekonomi, dan planogram. Relatif terhadap portofolio yang dianalisis."}]})
+                                 {"type": "note", "text": attr_note(prios)}]})
     return pages
 
 
@@ -843,7 +979,7 @@ def _segment_pages(ds, x, no, sg, pairs, prios) -> list[dict]:
         ms = {"type": "matrix", "xTitle": "Posisi kompetitif", "yTitle": "Daya tarik battlefield", "xUnit": "", "yUnit": "",
               "xLine": 50, "yLine": 50, "quadrants": ["INVESTASI / SCALE", "PERBAIKI LALU INVESTASI", "PANTAU", "PERTAHANKAN"],
               "points": [{"label": f"{r['usage'].title()} {r['viscosity']}", "x": r["position"], "y": r["attractiveness"],
-                          "size": r["ptpl_carry"], "color": SEG_COLOR.get(sg, "#5483A0")} for r in pts]}
+                          "size": bubble(r), "color": SEG_COLOR.get(sg, "#5483A0")} for r in pts]}
         mrows = [{"cells": [{"t": f"{r['usage'].title()} · {r['viscosity']}", "cls": "nm"}, idx(r["attractiveness"]),
                             idx(r["idx_price"]), idx(r["idx_eco"]), idx(r["idx_plan"]), idx(r["position"]),
                             {"t": f"{r['band']} · {idx(r['priority'])}", "cls": BAND_CLS.get(r["band"], "")}, r["reading"]]}

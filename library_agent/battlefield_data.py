@@ -195,7 +195,7 @@ def _momentum(A: pd.DataFrame, B: pd.DataFrame, min_base: int) -> list[dict]:
 # ==========================================================================
 def build_dataset(plan_rows: pd.DataFrame, price_rows: pd.DataFrame, period_a: dict, period_b: dict | None,
                   ratio_line: float = 70, min_price_n: int = 10, min_carry: int = 30,
-                  notes: dict | None = None) -> dict[str, Any]:  # noqa: C901
+                  notes: dict | None = None, so_mix: dict | None = None) -> dict[str, Any]:  # noqa: C901
     eng = plan_rows[plan_rows["IS_OLI_MESIN"].fillna(False).astype(bool)].copy() if not plan_rows.empty else plan_rows
     for col in ("SERIES", "BRAND"):
         if col in eng:
@@ -364,7 +364,9 @@ def build_dataset(plan_rows: pd.DataFrame, price_rows: pd.DataFrame, period_a: d
 
     # --- tambahan struktur laporan V7 (semua dihitung kode) ---
     ds["cat_leaders"] = _category_leaders(A, B, PA, cats, has_b, min_price_n)
-    ds["priorities"] = priorities(cats, pairs, ratio_line)
+    ds["so_mix"] = {"month": (so_mix or {}).get("month"), "source": (so_mix or {}).get("source"),
+                    "available": bool((so_mix or {}).get("shares"))}
+    ds["priorities"] = priorities(cats, pairs, ratio_line, so_mix)
     ds["second_tier"] = _second_tier(A, B, PA, pairs, has_b, min_price_n)
     ds["regional_priorities"] = _regional_priorities(ka, ratio_line)
     ds["national"] = {"pairs": len(pairs), "with_price": sum(1 for p in pairs if p["price_ok"] is not None),
@@ -440,13 +442,46 @@ READING = {
     "price": "Tinjau koridor harga jual customer pada KIMAP head-to-head",
     "eco": "Perbaiki margin/program outlet sebelum mendorong penempatan",
     "plan": "Perbaiki coverage dan kualitas rak (distribusi + AV)",
-    "imp": "Pertahankan basis exposure PTPL; pantau eksekusi",
+    "imp": "Pertahankan basis bisnis; pantau eksekusi",
 }
+DIMS = ("dyn", "so", "price", "eco", "plan")  # 5 dimensi V7: KLine, SO Mix, risiko harga/ekonomi/planogram
 
 
-def priorities(cats: list[dict], pairs: list[dict], ratio_line: float) -> list[dict]:
-    """Indeks prioritas per kategori existing dari 4 dimensi yang tersedia di data survei:
-    bobot exposure PTPL, risiko harga, risiko ekonomi outlet, risiko planogram (semua relatif, 0–100)."""
+def _pct(v: float | None) -> str:
+    """KLine bersumber 1 desimal -> ditampilkan 1 desimal (tanpa kehilangan presisi)."""
+    return "—" if v is None else f"{v:+.1f}%".replace(".", ",").replace("-", "−")
+
+
+def _reading(r: dict) -> str:
+    """Bacaan strategis dari angka (SO Mix, arah KLine, risiko terbesar) — disusun kode."""
+    risk = {d_: r[f"idx_{d_}"] or 0 for d_ in ("price", "eco", "plan")}
+    worst = max(risk, key=risk.get)
+    act = READING[worst] if risk[worst] > 0 else READING["imp"]
+    so, cg = r.get("so_mix"), r.get("kline_cagr")
+    parts = []
+    if so is not None:
+        parts.append(f"SO Mix {f'{so:g}'.replace('.', ',')}% dalam {r['segmen'] if r['segmen'] in ('MCO', 'PCO') else r['segmen'].title()} {r['usage'].title()}")
+    if cg is not None:
+        parts.append(f"KLine {_pct(cg)} ({'pasar tumbuh' if cg > 0 else 'pasar menurun' if cg < 0 else 'pasar datar'})")
+    if so is not None and cg is not None:
+        if so >= 30 and cg < 0:
+            act = "Lindungi basis bisnis dan cegah erosi; " + act[0].lower() + act[1:]
+        elif cg >= 10 and so < 15:
+            act = "Bangun posisi di kategori bertumbuh; " + act[0].lower() + act[1:]
+    r["action"] = act
+    return (" · ".join(parts) + ". Aksi: " + act) if parts else act
+
+
+def priorities(cats: list[dict], pairs: list[dict], ratio_line: float, so: dict | None = None) -> list[dict]:
+    """Indeks prioritas V7 per kategori existing dari 5 dimensi (semua relatif, 0–100):
+    1 Dinamika pasar = |KLine CAGR| ÷ |CAGR| terbesar di tabel KLine (arah dibaca terpisah);
+    2 Kepentingan SO = SO Mix ÷ SO Mix tertinggi di dataset (SO Mix = porsi kiloliter dalam Segmen × Usage);
+    3–5 risiko harga customer, ekonomi outlet, planogram (survei).
+    Indeks = rata-rata dimensi yang tersedia, dinormalisasi ke nilai tertinggi pada kategori dengan bukti ≥ 4/5.
+    Dimensi yang tidak tersedia TIDAK diberi proksi (bukti berkurang)."""
+    from . import battlefield_dims as bdim
+
+    shares = (so or {}).get("shares") or {}
     rows = []
     for c in cats:
         if c["white_space"] or c["small"]:
@@ -462,39 +497,69 @@ def priorities(cats: list[dict], pairs: list[dict], ratio_line: float) -> list[d
             tw = sum(w for w, _ in got)
             return (sum(w * v for w, v in got) / tw) if tw else None
 
+        kl = bdim.kline(c["segmen"], c["usage"], c["viscosity"])
+        so_v = _r(shares.get(bdim.key(c["segmen"], c["usage"], c["viscosity"])), 2)
         rows.append({"segmen": c["segmen"], "usage": c["usage"], "viscosity": c["viscosity"], "label": c["label"],
                      "exposure": c["exposure"], "ptpl_carry": c["ptpl_carry"], "delta_pct": c["delta_pct"],
-                     "n_pairs": len(ps),
-                     "raw": {"imp": float(c["ptpl_carry"]),
+                     "n_pairs": len(ps), "kline_cagr": kl["cagr"], "kline_horizon": kl["horizon"],
+                     "kline_gap": kl["gap"], "so_mix": so_v,
+                     "raw": {"so": so_v,
                              "price": wavg(lambda p: None if p["price_adv"] is None else max(0.0, -p["price_adv"])),
                              "eco": wavg(lambda p: None if p["eco_gap"] is None else max(0.0, -p["eco_gap"])),
                              "plan": wavg(lambda p: None if p["ratio"] is None or p["av_gap"] is None else
                                           max(0.0, 1 - p["ratio"] / ratio_line) + max(0.0, -p["av_gap"]))}})
     if not rows:
         return []
-    for dim in ("imp", "price", "eco", "plan"):
+    top_abs = bdim.kline_max_abs()
+    lo_k, hi_k = bdim.kline_range()
+    for r in rows:
+        cg = r["kline_cagr"]
+        r["idx_dyn"] = None if cg is None else _r(abs(cg) / top_abs * 100, 0)
+    for dim in ("so", "price", "eco", "plan"):
         for r, v in zip(rows, _norm([r["raw"][dim] for r in rows])):
             r[f"idx_{dim}"] = v
     for r in rows:
-        dims = [r[f"idx_{d}"] for d in ("imp", "price", "eco", "plan") if r[f"idx_{d}"] is not None]
+        dims = [r[f"idx_{d}"] for d in DIMS if r[f"idx_{d}"] is not None]
         r["coverage"] = len(dims)
+        r["coverage_max"] = len(DIMS)
+        gaps = []
+        if r["kline_cagr"] is None:
+            gaps.append(r["kline_gap"] or "KLine tidak tersedia")
+        if r["so_mix"] is None:
+            gaps.append("SO Mix tidak tersedia")
+        for d_, nm in (("price", "harga"), ("eco", "ekonomi"), ("plan", "planogram")):
+            if r[f"idx_{d_}"] is None:
+                gaps.append(f"bukti {nm} kurang")
+        r["evidence_gap"] = "; ".join(gaps)
         r["raw_index"] = sum(dims) / len(dims) if dims else None
         risks = [r[f"idx_{d}"] for d in ("price", "eco", "plan") if r[f"idx_{d}"] is not None]
         r["position"] = _r(100 - sum(risks) / len(risks), 0) if risks else None
-    for r, v in zip(rows, _norm([r["raw_index"] for r in rows])):
-        r["priority"] = v
-        r["band"] = _band(v)
-    # daya tarik battlefield (proksi planogram): 50% ukuran exposure + 50% pertumbuhan exposure
-    expo = _norm([float(r["exposure"]) for r in rows])
-    ds_ = [r["delta_pct"] for r in rows]
-    known = [d for d in ds_ if d is not None]
-    lo, hi = (min(known), max(known)) if known else (0, 0)
-    for r, e, d in zip(rows, expo, ds_):
-        grow = None if d is None else (_r((d - lo) / (hi - lo) * 100, 0) if hi > lo else 50.0)
-        r["attractiveness"] = _r(e if grow is None else 0.5 * e + 0.5 * grow, 0)
-        risk = {d_: r[f"idx_{d_}"] or 0 for d_ in ("price", "eco", "plan")}
-        worst = max(risk, key=risk.get)
-        r["reading"] = READING[worst] if risk[worst] > 0 else READING["imp"]
+    strong = [r["raw_index"] for r in rows if r["raw_index"] is not None and r["coverage"] >= 4]
+    ref = max(strong or [r["raw_index"] for r in rows if r["raw_index"] is not None] or [0])
+    for r in rows:
+        v = r["raw_index"]
+        r["priority"] = None if v is None else (_r(min(100.0, v / ref * 100), 0) if ref > 0 else 0.0)
+        r["band"] = _band(r["priority"])
+    # daya tarik (sumbu Y P03E) = 50% skor CAGR bertanda + 50% skor SO Mix; sumbu X = posisi kompetitif
+    for r in rows:
+        cg = r["kline_cagr"]
+        s_cagr = None if cg is None else (_r((cg - lo_k) / (hi_k - lo_k) * 100, 0) if hi_k > lo_k else 50.0)
+        r["score_cagr"] = s_cagr
+        got = [v for v in (s_cagr, r["idx_so"]) if v is not None]
+        r["attr_proxy"] = not got
+        r["attractiveness"] = _r(sum(got) / len(got), 0) if got else None
+    if any(r["attr_proxy"] for r in rows):
+        # tanpa KLine & SO: proksi planogram (50% ukuran exposure + 50% pertumbuhan exposure), ditandai
+        expo = _norm([float(r["exposure"]) for r in rows])
+        known = [r["delta_pct"] for r in rows if r["delta_pct"] is not None]
+        lo, hi = (min(known), max(known)) if known else (0, 0)
+        for r, e in zip(rows, expo):
+            if r["attr_proxy"]:
+                d = r["delta_pct"]
+                grow = None if d is None else (_r((d - lo) / (hi - lo) * 100, 0) if hi > lo else 50.0)
+                r["attractiveness"] = _r(e if grow is None else 0.5 * e + 0.5 * grow, 0)
+    for r in rows:
+        r["reading"] = _reading(r)
         del r["raw"], r["raw_index"]
     rows.sort(key=lambda r: -(r["priority"] or 0))
     return rows
@@ -567,6 +632,20 @@ def _regional_priorities(ka: pd.DataFrame, ratio_line: float, top_n: int = 3) ->
         if items:
             out.append({"sr": sr, "items": items[:top_n]})
     return out
+
+
+def sample_so_mix(plan_rows: pd.DataFrame) -> dict[str, Any]:
+    """SO Mix ILUSTRASI untuk contoh tampilan: porsi outlet PTPL per viskositas dalam Segmen × Usage (bukan sell-out)."""
+    from . import battlefield_dims as bdim
+
+    if plan_rows is None or plan_rows.empty:
+        return {}
+    p = plan_rows[(plan_rows["PERIOD"] == "A") & plan_rows["IS_PTPL"].fillna(False).astype(bool)]
+    g = p.groupby(["SEGMENT", "USAGE", "VISCOSITY"])["OUTLET_ID"].nunique().reset_index()
+    rows = [{"segment": r.SEGMENT, "usage": r.USAGE, "viscosity": r.VISCOSITY, "kl": float(r.OUTLET_ID)}
+            for r in g.itertuples(index=False)]
+    shares = bdim.shares_from_rows(rows)
+    return {"shares": shares, "month": "ilustrasi", "source": "contoh"} if shares else {}
 
 
 def dataset_numbers(ds: dict[str, Any]) -> list[float]:

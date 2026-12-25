@@ -184,10 +184,28 @@ class SampleTemplateTest(unittest.TestCase):
     def test_paged_long_table(self):
         rows = [{"cells": [{"t": str(i)}, {"t": "x"}]} for i in range(60)]
         pages = br._paged({"kicker": "PX", "title": "T"}, [], [("S", "", ["a", "b"], [1, 1], rows)], [], max_rows=26)
-        self.assertEqual(len(pages), 3)
+        self.assertEqual(len(pages), 2)  # halaman diisi penuh (±38 baris), bukan dipotong per 26 baris
         self.assertIn("LANJUTAN", pages[1]["kicker"])
         n = sum(len(b["rows"]) for p in pages for b in p["blocks"] if b.get("type") == "table")
         self.assertEqual(n, 60)  # tidak ada baris yang hilang
+        for p in pages:
+            self.assertLessEqual(sum(br._est(b) for b in p["blocks"]), br.BODY_PT)
+
+    def test_paged_fills_page_before_continuing(self):
+        """Kasus P03D (16 kategori + kartu formula + 4 kartu aksi) muat dalam 1 halaman; lanjutan hanya bila penuh."""
+        cols = ["Segmen", "Usage", "Kategori", "Indeks", "Bacaan strategis", "Bukti"]
+        rows = [{"cells": ["PCO", "Gasoline", "10W-40", "72", "Perbaiki margin/program outlet sebelum mendorong "
+                           "penempatan", "4/4"]} for _ in range(16)]
+        head = [br._cards_raw([{"tone": "ib", "label": "FORMULA", "title": "Indeks", "body": "x" * 300}])]
+        tail = [{"type": "grid", "cols": "g4", "children": [[br._cards_raw([{"title": "a", "body": "y" * 150}])]] * 4},
+                {"type": "note", "text": "catatan"}]
+        pages = br._paged({"kicker": "P03D", "title": "T"}, head, [("Indeks", "", cols, [1, 1, 1, 1, 3, 1], rows)], tail)
+        self.assertEqual(len(pages), 1)
+        many = br._paged({"kicker": "P03D", "title": "T"}, head, [("Indeks", "", cols, [1, 1, 1, 1, 3, 1], rows * 4)], tail)
+        self.assertGreater(len(many), 1)
+        for p in many:
+            self.assertLessEqual(sum(br._est(b) for b in p["blocks"]), br.BODY_PT)
+        self.assertEqual(sum(len(b["rows"]) for p in many for b in p["blocks"] if b.get("type") == "table"), 64)
 
     def test_fallback_grounded(self):
         _, dropped = br.clean_narrative(br.fallback_narrative(self.ds), bd.dataset_numbers(self.ds), br.CARD_KEYS)
@@ -226,6 +244,135 @@ class SampleTemplateTest(unittest.TestCase):
         pool = cr.number_pool(block)
         p = self.ds["pairs"][0]
         self.assertTrue(any(abs(n - p["out_ptpl"]) < 0.01 for n in pool))
+
+
+class V7DimensionsTest(unittest.TestCase):
+    """P03D: KLine CAGR (statis) + SO Mix (sell-out) + 3 risiko survei; bukti x/5; tanpa proksi."""
+
+    @classmethod
+    def setUpClass(cls):
+        from library_agent import battlefield_dims as bdim
+
+        cls.bdim = bdim
+        prep, _ = de.prepare(sample_planogram.rows(), "planogram")
+        rprep, _ = de.prepare(sample_retail.rows(), "retail")
+        cls.plan = pdm.to_rows(prep, PA, PB)
+        cls.price = bd.retail_rows_from_frame(rprep, PA, PB)
+        cls.so = bd.sample_so_mix(cls.plan)
+        cls.ds = bd.build_dataset(cls.plan, cls.price, PA, PB, so_mix=cls.so)
+        cls.ds_noso = bd.build_dataset(cls.plan, cls.price, PA, PB)
+
+    def test_kline_table_matches_mir_excel(self):
+        k = self.bdim.KLINE_CAGR
+        self.assertEqual(len(k), 17)
+        self.assertEqual(k[("PCO", "GASOLINE", "0W-20")], 23.3)
+        self.assertEqual(k[("PCO", "GASOLINE", "40")], -18.7)
+        self.assertEqual(k[("MCO", "MANUAL", "5W-30")], 15.3)
+        self.assertIsNone(k[("MCO", "MANUAL", "2T")])
+        # Indeks Dinamika Excel: |CAGR| / 23,3 x 100
+        for (key, cagr), want in zip([(("MCO", "MANUAL", "5W-30"), 15.3), (("PCO", "GASOLINE", "40"), -18.7),
+                                      (("MCO", "AUTOMATIC", "20W-40"), -2.0)], (66, 80, 9)):
+            self.assertEqual(round(abs(cagr) / self.bdim.kline_max_abs() * 100), want)
+        self.assertEqual(self.bdim.kline("MCO", "Manual", "2T")["gap"], "KLine 4T tidak relevan untuk 2T")
+        self.assertEqual(self.bdim.kline("MCO", "MATIC", "10w30")["cagr"], 3.0)
+        self.assertEqual(self.bdim.kline("PCO", "GASOLINE", "SAE 40")["horizon"], "KLine 2025–2030")
+
+    def test_norm_and_shares(self):
+        nv = self.bdim.norm_visc
+        self.assertEqual([nv("10W40"), nv("sae 40"), nv("40.0"), nv("2-T"), nv("0w-20")],
+                         ["10W-40", "40", "40", "2T", "0W-20"])
+        sh = self.bdim.shares_from_rows([
+            {"segment": "PCO", "usage": "Gasoline", "viscosity": "10W40", "kl": 30},
+            {"segment": "PCO", "usage": "GASOLINE", "viscosity": "SAE 40", "kl": 70},
+            {"segment": "MCO", "usage": "MATIC", "viscosity": "10W-30", "kl": 5},
+            {"segment": "MCO", "usage": "MATIC", "viscosity": "", "kl": 9},
+            {"segment": "MCO", "usage": "MATIC", "viscosity": "10W-40", "kl": -1}])
+        self.assertAlmostEqual(sh[("PCO", "GASOLINE", "10W-40")], 30.0)
+        self.assertAlmostEqual(sh[("PCO", "GASOLINE", "40")], 70.0)
+        self.assertAlmostEqual(sh[("MCO", "AUTOMATIC", "10W-30")], 100.0)
+
+    def test_priorities_five_dimensions(self):
+        pr = self.ds["priorities"]
+        self.assertTrue(pr)
+        self.assertTrue(self.ds["so_mix"]["available"])
+        for r in pr:
+            self.assertEqual(r["coverage_max"], 5)
+            dims = [r[f"idx_{d}"] for d in bd.DIMS]
+            self.assertEqual(r["coverage"], sum(v is not None for v in dims))
+            if r["kline_cagr"] is not None:
+                self.assertEqual(r["idx_dyn"], round(abs(r["kline_cagr"]) / self.bdim.kline_max_abs() * 100))
+            else:
+                self.assertIsNone(r["idx_dyn"])  # tanpa proksi
+                self.assertIn("KLine", r["evidence_gap"])
+            self.assertTrue(0 <= r["priority"] <= 100)
+        strong = [r for r in pr if r["coverage"] >= 4]
+        if strong:
+            self.assertEqual(max(r["priority"] for r in strong), 100)
+        so_rows = [r for r in pr if r["so_mix"] is not None]
+        self.assertTrue(so_rows)
+        self.assertEqual(max(r["idx_so"] for r in so_rows), 100)
+
+    def test_without_so_no_error_and_lower_evidence(self):
+        pr = self.ds_noso["priorities"]
+        self.assertFalse(self.ds_noso["so_mix"]["available"])
+        for r in pr:
+            self.assertIsNone(r["so_mix"])
+            self.assertIsNone(r["idx_so"])
+            self.assertLessEqual(r["coverage"], 4)
+            self.assertIn("SO Mix tidak tersedia", r["evidence_gap"])
+
+    def test_p03d_page_columns_and_values(self):
+        pages = br.build_pages(self.ds, br.fallback_narrative(self.ds))
+        p = next(pg for pg in pages if "P03D" in pg.get("kicker", ""))
+        txt = str(p)
+        for col in ("KLine CAGR (nilai / horizon)", "SO Mix (dalam segmen)", "Indeks dinamika", "Indeks kepentingan SO",
+                    "Kelengkapan bukti"):
+            self.assertIn(col, txt)
+        self.assertIn("/5", txt)
+        self.assertNotIn("tidak termasuk (bukan bagian sumber data survei)", txt)
+        r = next(r for r in self.ds["priorities"] if r["so_mix"] is not None)
+        self.assertIn(br.so_pct(r["so_mix"]), txt)
+        e = next(pg for pg in pages if "P03E" in pg.get("kicker", ""))
+        self.assertIn("50% skor CAGR", str(e))
+
+    def test_so_mix_never_raises(self):
+        from unittest import mock
+
+        b = self.bdim
+        b._MEM.clear()
+        with mock.patch.object(b, "_cache_blob", side_effect=RuntimeError("bucket")), \
+                mock.patch.object(b, "_via_sql", side_effect=RuntimeError("403")), \
+                mock.patch.object(b, "_via_data_agent", side_effect=RuntimeError("timeout")):
+            self.assertEqual(b.so_mix("2026-09-30", timeout_s=5), {})
+        rows = [{"segment": "PCO", "usage": "GASOLINE", "viscosity": "0W-20", "kl": 2, "month": "2026-09-01"},
+                {"segment": "PCO", "usage": "GASOLINE", "viscosity": "40", "kl": 6, "month": "2026-09-01"}]
+        b._MEM.clear()
+        with mock.patch.object(b, "_cache_blob", side_effect=RuntimeError("bucket")), \
+                mock.patch.object(b, "_via_sql", side_effect=RuntimeError("kolom")), \
+                mock.patch.object(b, "_via_data_agent", return_value={"rows": rows, "month": "2026-09-01",
+                                                                         "source": "Data Agent sell-out"}):
+            out = b.so_mix("2026-09-30", timeout_s=5)
+        self.assertEqual(out["month"], "2026-09")
+        self.assertAlmostEqual(out["shares"][("PCO", "GASOLINE", "40")], 75.0)
+        b._MEM.clear()
+
+    def test_sql_and_data_agent_parsing(self):
+        b = self.bdim
+        cols = b.resolve_columns({"DT_PR", "SEGMENT", "USED_FOR", "PRODUCT_NAME", "TOTAL_VOL_KL_DELIVERED"})
+        self.assertEqual((cols["usage"], cols["viscosity"], cols["volume"]), ("USED_FOR", None, "TOTAL_VOL_KL_DELIVERED"))
+        sql = b.build_sql("ptpl-curated-prd.DATAMART.SALES_OUT_DAILY", cols)
+        self.assertIn("REGEXP_EXTRACT", sql)  # viskositas dari nama produk bila kolom tidak ada
+        self.assertIn("@end", sql)
+        ov = b.resolve_columns({"DT_PR", "SEG_X", "USED_FOR", "VISCO", "KL"},
+                               b.parse_columns("segment=SEG_X, volume=KL, bogus=Z"))
+        self.assertEqual((ov["segment"], ov["volume"], ov["viscosity"]), ("SEG_X", "KL", "VISCO"))
+        with self.assertRaises(ValueError):
+            b.build_sql("t", {"segment": None, "usage": "U", "volume": "V", "date": "D"})
+        t = {"columns": ["month", "segment", "usage", "viscosity", "volume_kl"],
+             "rows": [["2026-09", "MCO", "Manual", "10W-30", 4.5], ["2026-09", "MCO", "Manual", "2T", 5.5]]}
+        r = b.rows_from_table(t)
+        self.assertEqual(r["month"], "2026-09")
+        self.assertAlmostEqual(b.shares_from_rows(r["rows"])[("MCO", "MANUAL", "2T")], 55.0)
 
 
 if __name__ == "__main__":

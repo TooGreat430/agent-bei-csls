@@ -1,7 +1,7 @@
 """Permintaan TAMBAHAN di luar template Battlefield V7 -> bagian terpisah di akhir laporan.
 
-Keputusan Jason 18 Des: struktur & tampilan V7 tetap utuh; kebutuhan user yang tidak ada di template (mis. KLine
-CAGR, mix sell-out, heatmap TOV per produk) berdiri sendiri sebagai bagian "04 · Analisis Tambahan" sebelum
+Keputusan Jason 18 Des: struktur & tampilan V7 tetap utuh; kebutuhan user yang tidak ada di template (mis.
+heatmap TOV per produk; KLine CAGR & SO Mix sejak 25 Des sudah bagian P03D lewat battlefield_dims) berdiri sendiri sebagai bagian "04 · Analisis Tambahan" sebelum
 penutup. Claude menyusun halaman (JSON blok design system) HANYA dari data yang diberikan (dataset battlefield +
 data tambahan yang ditarik/diunggah); setiap blok diperiksa kode: angka yang tidak ada di data -> blok dibuang.
 Data sumber lain (mis. sell-out) tidak digabung per baris dengan Retail × Planogram, hanya disajikan berdampingan.

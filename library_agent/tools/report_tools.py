@@ -584,8 +584,12 @@ def battlefield_dataset(tool_context: ToolContext, period: str = "", compare_per
         retail_src = "BigQuery SURVEY_PRODUCTS"
     notes = {"planogram_dikecualikan": (pnotes or {}).get("excluded"), "retail_dikecualikan": (rnotes or {}).get("excluded"),
              "sumber": f"Planogram: {plan_src} · Retail: {retail_src}"}
+    from .. import battlefield_dims as bdim
+
+    so = bdim.so_mix(pa["end"])  # SO Mix P03D (sell-out BigQuery / Data Agent); {} bila tidak tersedia, tanpa error
     ds = bd.build_dataset(rows, price, pa, pb, float(live("planogram_carry_ratio_line") or 70),
-                          int(live("battlefield_min_price_n") or 10), int(live("planogram_min_carry") or 30), notes)
+                          int(live("battlefield_min_price_n") or 10), int(live("planogram_min_carry") or 30), notes,
+                          so_mix=so)
     if not ds.get("pairs") and not ds.get("categories"):
         return None, f"Tidak ada KIMAP yang bisa dibandingkan untuk {pa['label']}."
     if retail_file_id.strip() or planogram_file_id.strip():
@@ -617,7 +621,7 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         retail_file_id: ID file survei retail unggahan (opsional; default BigQuery).
         planogram_file_id: ID file VM_PLANOGRAM unggahan (opsional; default BigQuery).
         focus: Penekanan tambahan dari user untuk narasi (opsional).
-        modifikasi: Kebutuhan user DI LUAR template, apa adanya (mis. "tambahkan KLine CAGR dan SO mix per prioritas",
+        modifikasi: Kebutuhan user DI LUAR template, apa adanya (KLine CAGR & SO Mix sudah otomatis di P03D; mis.
             "heatmap TOV per produk"). Template V7 tetap utuh; kebutuhan ini disajikan sebagai bagian terpisah
             "Analisis Tambahan" di akhir laporan. Kosongkan bila user hanya meminta mengikuti template.
         foto_produk: Foto produk sorotan yang DIUNGGAH user di chat: "NAMA PRODUK=doc_id" dipisah ";" (mis.
@@ -855,7 +859,8 @@ def preview_battlefield_report(tool_context: ToolContext, output_format: str = "
     pa, pb = pdm.parse_period("2026-Q3"), pdm.parse_period("2026-Q2")
     prep, _ = de.prepare(sample_planogram.rows(), "planogram")
     rprep, _ = de.prepare(sample_retail.rows(), "retail")
-    ds = bd.build_dataset(pdm.to_rows(prep, pa, pb), bd.retail_rows_from_frame(rprep, pa, pb), pa, pb)
+    ds = bd.build_dataset(pdm.to_rows(prep, pa, pb), bd.retail_rows_from_frame(rprep, pa, pb), pa, pb,
+                          so_mix=bd.sample_so_mix(pdm.to_rows(prep, pa, pb)))
     ds["source_label"] = "CONTOH TAMPILAN — angka ilustrasi, bukan data asli"
     pages = br.build_pages(ds, br.fallback_narrative(ds))
     title = "CONTOH TAMPILAN - Competitive Battlefield (ILUSTRASI)"

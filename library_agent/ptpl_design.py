@@ -1176,6 +1176,44 @@ def _place(s, b: dict, x: float, y: float, w: float) -> float:  # noqa: C901
     return 0
 
 
+CELL_CHAR_PT = 2.75   # lebar rata-rata 1 karakter isi tabel (Arial ±5,3 pt)
+HEAD_CHAR_PT = 2.6    # judul kolom
+CELL_PAD_PT = 6.0
+
+
+def _cell_text(c: Any) -> str:
+    t = _cell(c).get("t")
+    return "" if t is None else str(t)
+
+
+def auto_widths(cols: list, rows: list, w: float) -> list[float]:
+    """Lebar kolom (pt) ala tata letak otomatis tabel browser: tiap kolom minimal selebar kata terpanjang,
+    sisa ruang dibagi sebanding kebutuhan isi terpanjang. Dipakai PPTX (tabel `auto`) & perkiraan tinggi halaman."""
+    n = len(cols)
+    lo, hi = [0.0] * n, [0.0] * n
+    body = [r for r in rows if not (isinstance(r, dict) and r.get("cls") == "seg")]
+    for i, c in enumerate(cols):
+        words = str(c).upper().split() or [""]
+        lo[i] = max(len(x) for x in words) * HEAD_CHAR_PT + CELL_PAD_PT
+        hi[i] = len(str(c)) * HEAD_CHAR_PT + CELL_PAD_PT
+    for r in body:
+        cells = r.get("cells") if isinstance(r, dict) else r
+        for i, c in enumerate((cells or [])[:n]):
+            t = _cell_text(c)
+            words = t.split() or [""]
+            lo[i] = max(lo[i], max(len(x) for x in words) * CELL_CHAR_PT + CELL_PAD_PT)
+            hi[i] = max(hi[i], len(t) * CELL_CHAR_PT + CELL_PAD_PT)
+    hi = [max(a, b) for a, b in zip(lo, hi)]
+    if sum(hi) <= w:
+        k = w / max(sum(hi), 1)
+        return [v * k for v in hi]
+    if sum(lo) >= w:
+        k = w / max(sum(lo), 1)
+        return [v * k for v in lo]
+    extra, need = w - sum(lo), sum(b - a for a, b in zip(lo, hi)) or 1
+    return [a + extra * (b - a) / need for a, b in zip(lo, hi)]
+
+
 def _pptx_table(s, b: dict, x: float, y: float, w: float) -> float:
     from pptx.util import Pt
 
@@ -1186,7 +1224,10 @@ def _pptx_table(s, b: dict, x: float, y: float, w: float) -> float:
     rh = 10.5
     shape = s.shapes.add_table(len(rows) + 1, len(cols), Pt(x), Pt(y), Pt(w), Pt(rh * (len(rows) + 1)))
     tbl = shape.table
-    weights = b.get("widths") or [2.2 if i == 0 else 1 for i in range(len(cols))]
+    if b.get("auto"):
+        weights = auto_widths(cols, rows, w)       # sama dengan tata letak otomatis HTML
+    else:
+        weights = b.get("widths") or [2.2 if i == 0 else 1 for i in range(len(cols))]
     tw = sum(weights)
     for i, wt in enumerate(weights):
         tbl.columns[i].width = Pt(w * wt / tw)

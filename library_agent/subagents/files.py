@@ -9,6 +9,7 @@ from ..config import settings
 from ..llm import make_heavy_model, make_model
 from ..usage import budget_guard, budget_notice, chain, chain_before, record_model_usage
 from ..prompts import file_instruction_provider
+from ..tools.business_tools import BUSINESS_TOOLS, WEB_TOOLS
 from ..tools.data_tools import (ask_industry_intelligence, ask_planogram_intelligence, ask_retail_intelligence,
                                 create_chart, save_data_insight)
 from ..tools.code_tools import CODE_TOOLS
@@ -33,7 +34,7 @@ file_agent = LlmAgent(
         "dianalisis setelah menyerap pengetahuan Data Agent yang sesuai: profil, cross-tab, gabung file, grafik, insight."
     ),
     instruction=file_instruction_provider,
-    tools=[*FILE_TOOLS, *CHART_INSIGHT_TOOLS, *STRATEGY_TOOLS, *DOC_TOOLS, *EXPORT_TOOLS, *CODE_TOOLS,
+    tools=[*FILE_TOOLS, *CHART_INSIGHT_TOOLS, *STRATEGY_TOOLS, *BUSINESS_TOOLS, *WEB_TOOLS, *DOC_TOOLS, *EXPORT_TOOLS, *CODE_TOOLS,
            # laporan langsung dari hasil analisis file (tanpa harus pindah agent): base template PTPL, ditulis Argon
            *VISUAL_TOOLS, list_report_options, generate_custom_report, revise_custom_report, approve_report, konversi_laporan_custom,
            generate_price_dashboard, generate_industry_report, generate_planogram_report, generate_battlefield_report,

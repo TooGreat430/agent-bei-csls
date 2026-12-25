@@ -13,6 +13,7 @@ from .config import settings
 from .llm import make_model
 from .usage import budget_guard, budget_notice, chain, chain_before, record_model_usage
 from .prompts import ROOT_INSTRUCTION, with_agent_name
+from .subagents.business import business_agent
 from .subagents.data import data_agent
 from .subagents.files import file_agent
 from .subagents.report import report_agent
@@ -24,9 +25,10 @@ root_agent = LlmAgent(
     model=make_model(settings.model_fast),
     description=("Marketing Insight Assistant: data pasar BigQuery (Retail, Industry, Planogram Marketing Intelligence, "
                  "analisis silang Retail × Planogram), membaca file unggahan (data & dokumen), insight, dan laporan "
-                 "template/custom PDF/PPT/HTML."),
-    instruction=with_agent_name(ROOT_INSTRUCTION),
-    sub_agents=[data_agent, file_agent, report_agent],
+                 "template/custom PDF/PPT/HTML, serta analisis bisnis & strategi (marketing, sales, pricing, "
+                 "konsumen, kompetitor, riset tren dari web)."),
+    instruction=with_agent_name(ROOT_INSTRUCTION, skills=False),
+    sub_agents=[data_agent, file_agent, report_agent, business_agent],
     before_agent_callback=capture_uploads,
     before_model_callback=chain_before(budget_guard, sanitize_request),
     after_model_callback=chain(record_model_usage, budget_notice),
