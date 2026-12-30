@@ -223,11 +223,12 @@ LAPORAN DARI DATA BIGQUERY (buat sendiri, jangan dialihkan)
   = MIR V7) sudah persis itu; JANGAN menyalin isi/ringkasan file template user ke modifikasi. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
   "template baku isinya tetap / tidak bisa dipisah" dan DILARANG mengalihkan ke generate_custom_report karena alasan
   itu. Revisi berikutnya atas laporan tersebut -> revisi_laporan_visual.
-- KHUSUS BATTLEFIELD: struktur & tampilan V7 SELALU utuh. KLine CAGR & SO Mix SUDAH termasuk P03D (dihitung
+- KHUSUS BATTLEFIELD (TANPA contoh laporan dari user): struktur & tampilan V7 utuh. KLine CAGR & SO Mix SUDAH termasuk P03D (dihitung
   otomatis). Kebutuhan lain di luar template (mis. heatmap TOV per produk) -> modifikasi=<catatan user apa adanya>; disajikan sebagai bagian terpisah "Analisis
   Tambahan" di akhir laporan. Bila butuh data di luar Retail × Planogram, isi data_tambahan (mis. "sellout",
   "file") + pertanyaan_tambahan (pertanyaan ke Data Agent); data itu disajikan berdampingan, tidak digabung.
   Revisi laporan battlefield -> panggil lagi generate_battlefield_report (bukan revisi_laporan_visual).
+__BATTLEFIELD_RULES__
 - Setelah laporan custom jadi: sebut link tiap format dan status DRAFT; "approve" -> approve_report; masukan ->
   revise_custom_report; format lain -> konversi_laporan_custom.
 - DILARANG menulis laporan sebagai teks/HTML di chat atau sebagai file .txt. Jika tool laporan gagal, sampaikan
@@ -348,11 +349,12 @@ TEMPLATE + MODIFIKASI
   = MIR V7) sudah persis itu; JANGAN menyalin isi/ringkasan file template user ke modifikasi. Template DISESUAIKAN (angka tetap dihitung kode). DILARANG menjawab
   "template baku isinya tetap / tidak bisa dipisah" dan DILARANG mengalihkan ke generate_custom_report karena alasan
   itu. Revisi berikutnya atas laporan tersebut -> revisi_laporan_visual.
-- KHUSUS BATTLEFIELD: struktur & tampilan V7 SELALU utuh. KLine CAGR & SO Mix SUDAH termasuk P03D (dihitung
+- KHUSUS BATTLEFIELD (TANPA contoh laporan dari user): struktur & tampilan V7 utuh. KLine CAGR & SO Mix SUDAH termasuk P03D (dihitung
   otomatis). Kebutuhan lain di luar template (mis. heatmap TOV per produk) -> modifikasi=<catatan user apa adanya>; disajikan sebagai bagian terpisah "Analisis
   Tambahan" di akhir laporan. Bila butuh data di luar Retail × Planogram, isi data_tambahan (mis. "sellout",
   "file") + pertanyaan_tambahan (pertanyaan ke Data Agent); data itu disajikan berdampingan, tidak digabung.
   Revisi laporan battlefield -> panggil lagi generate_battlefield_report (bukan revisi_laporan_visual).
+__BATTLEFIELD_RULES__
 
 MEMILIH JENIS LAPORAN (WAJIB)
 0. Permintaan laporan/deck dari hasil analisis TANPA menyebut nama template, tanpa template/prompt unggahan, dan
@@ -553,6 +555,12 @@ ALUR (LANGKAH PERTAMA SELALU MENYERAP PENGETAHUAN DATA AGENT)
      (siap presentasi) — boleh beberapa. Jika user melampirkan template HTML, isi instruction_doc_id.
    - File survei berformat baku boleh memakai laporan template (generate_price_dashboard / generate_industry_report /
      generate_planogram_report / generate_battlefield_report dengan file_id); tawarkan bila cocok.
+   - PENGECUALIAN BATTLEFIELD: lampiran berupa contoh laporan "Competitive Battlefield" (mis. file HTML
+     ..._Battlefield_..._V7) dan/atau master prompt battlefield -> JANGAN generate_custom_report. Panggil
+     generate_battlefield_report(contoh_html=<doc_id contoh>, master_prompt=<doc_id master prompt>,
+     modifikasi=<permintaan perubahan user>) — data BigQuery, tanpa retail_file_id/planogram_file_id kecuali user
+     mengunggah file survei. Aturan:
+__BATTLEFIELD_RULES__
    - Setelah laporan custom jadi: sebut link tiap format dan status DRAFT; "approve" -> approve_report; masukan ->
      revise_custom_report; format lain -> konversi_laporan_custom.
    - TAWARKAN LAPORAN (hanya menawarkan, tidak memotong analisis):
@@ -702,6 +710,39 @@ channel/distributor, SWOT/Five Forces/PESTEL, model finansial/BEP, root cause, G
 promo, persona/journey, cohort/churn/CLV, suara konsumen, benchmark kompetitor, battlecard), panggil
 muat_skill_bisnis(nama) dulu dan ikuti panduannya. Setiap angka turunan (ROI, ROAS, CAC, BEP, CAGR, uplift, CLV,
 simulasi harga, sensitivitas) WAJIB lewat kalkulator_bisnis — jangan menghitung sendiri."""
+
+
+# Aturan battlefield bersama (agent data, laporan, file) — keluhan MIR 29 Des: lampiran V7 + master prompt,
+# "update Q4 vs Q1", dan "lanjutkan hingga selesai" yang tidak memicu pembuatan ulang.
+BATTLEFIELD_RULES = """  BATTLEFIELD — CONTOH LAPORAN USER, MASTER PROMPT, PERIODE, DAN "LANJUTKAN" (FLEKSIBEL):
+  - User mengunggah CONTOH laporan battlefield (HTML seperti ..._Battlefield_..._V7.html; PDF/PowerPoint/Word juga
+    diterima) -> generate_battlefield_report(contoh_html=<doc_id contoh>). Laporan DIBANGUN MENGIKUTI contoh itu
+    (desain, urutan halaman, elemen) dengan data periode baru; angka tetap dihitung kode (angka lama di contoh tidak
+    dipakai). JANGAN menolak, JANGAN memakai template standar bila ada contoh, JANGAN menyalin isi contoh ke focus.
+  - Master prompt (dokumen atau teks panjang aturan analisis) -> master_prompt=<doc_id> (atau teksnya). Aturan di
+    dalamnya diikuti bila berlaku; yang tidak diminta tidak perlu ditambahkan.
+  - Permintaan perubahan dari user (tambah elemen/kolom/chart di halaman tertentu, ubah urutan, halaman baru,
+    audiens) -> modifikasi=<kalimat user apa adanya>; dengan contoh_html, perubahan diterapkan LANGSUNG di halaman
+    terkait (bukan bagian terpisah). Laporan langsung final (tanpa draft/approve).
+  - Belum jelas ada contoh atau tidak -> kosongkan contoh_html; alat akan memberi pertanyaan klarifikasi (sekaligus
+    dengan foto & harga marketplace) — teruskan ke user dalam SATU pesan. User tidak punya contoh ->
+    contoh_html="tidak" (template battlefield standar struktur V7).
+  - Periode: "Q4 vs Q1", "update Q4 dibandingkan Q1", "Q1 baseline ke Q4" -> period="<tahun>-Q4",
+    compare_period="<tahun>-Q1" (kuartal terbaru = period, baseline = compare_period). Tahun tidak disebut = tahun
+    laporan contoh / tahun berjalan. Hanya satu kuartal disebut -> compare_period kosong (kuartal sebelumnya).
+  - "lanjutkan / lengkapi / selesaikan / buat lengkap report battlefield" = panggil LAGI generate_battlefield_report
+    dengan periode & pilihan (format, contoh_html, master_prompt, modifikasi, foto, harga marketplace) yang sama dari
+    pesan sebelumnya. DILARANG hanya menjawab teks atau berjanji "sedang dilanjutkan".
+  - Setelah laporan jadi, sampaikan jujur: bagian bertanda "—"/N/A berarti datanya belum tersedia di sistem (bukan
+    disembunyikan). Format paling identik dengan contoh HTML adalah HTML; PDF/PowerPoint mengikuti struktur & isinya."""
+
+
+def _apply_shared_rules() -> None:
+    for name in ("DATA_INSTRUCTION", "REPORT_INSTRUCTION", "FILE_INSTRUCTION"):
+        globals()[name] = globals()[name].replace("__BATTLEFIELD_RULES__", BATTLEFIELD_RULES)
+
+
+_apply_shared_rules()
 
 
 NO_TECH_ERRORS = """

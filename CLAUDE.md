@@ -53,7 +53,8 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
   produk sorotan: unggahan chat (`foto_produk`) → pustaka `config/product_images/` → crop tervalidasi Visual Merchandiser
   (project `visual-merchandiser-432308`, butuh IAM baca) → kotak kosong; harga = survei. Cek: `set_product_image.py cek`
   · `battlefield_dims.py` (P03D 5 dimensi: KLine CAGR statis + SO Mix sell-out BQ/Data Agent, cache, cek
-  `scripts/check_so_mix.py`) · tema V7 (`ptpl_design.THEMES["v7"]`, footer "GE MIR-PTPL Analysis") · `battlefield_extra.py` (kebutuhan di luar template →
+  `scripts/check_so_mix.py`) · `battlefield_template.py` (v3.8.3 cetakan: contoh HTML user + master prompt + modifikasi →
+  halaman ditulis ulang paralel oleh Claude dengan data kode, `svg_scatter`, pemeriksa angka per halaman) · tema V7 (`ptpl_design.THEMES["v7"]`, footer "GE MIR-PTPL Analysis") · `battlefield_extra.py` (kebutuhan di luar template →
   bagian "04 · Analisis Tambahan" terpisah) · `marketplace.py` (harga/L marketplace dari file/tabel user, ditanyakan dulu)
 - **Skill bisnis (v3.8)**: `skills/bisnis/*.md` (25 skill + `_aturan.md`) · `tools/business_tools.py` (`muat_skill_bisnis`,
   `daftar_skill_bisnis`, `kalkulator_bisnis` → `business_calc.py` 43 rumus, `riset_web` → `web_research.py` Google Search,
@@ -110,6 +111,13 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
 - Jawaban ringkas, Bahasa Indonesia, jujur soal keterbatasan; sertakan cara verifikasi (perintah/log).
 
 ## Status & pekerjaan terbuka
+- **30 Des — v3.8.3 Battlefield cetakan HTML (flex)**: `battlefield_template.py` + `generate_battlefield_report(contoh_html,
+  master_prompt, modifikasi)` — laporan mengikuti contoh HTML user (V7 30 halaman terbaca), angka dari kode, grafik kode,
+  cadangan per halaman → template standar. Belum commit/deploy. Setelah deploy uji di GE: unggah V7 HTML + master prompt +
+  "update report Q4 vs Q1" (+ satu permintaan tambah elemen di halaman tertentu); pantau log "battlefield cetakan".
+- **30 Des — v3.8.2 audit master prompt Battlefield MIR**: aturan lampiran V7 / "Q4 vs Q1" / "lanjutkan" di prompt +
+  tabel sumber data di P14 (belum commit/deploy). Sisa celah (desain identik V7, market size KLine, kemasan H2H, 3 periode,
+  fakta→hipotesis second tier) menunggu keputusan — lihat keputusan.md v3.8.2.
 - **25 Des — v3.8.1 Battlefield P03D KLine + SO Mix + halaman padat**: di-commit (04cd943), deploy belum. Ikuti
   `PANDUAN_DEPLOY_V3.8.md` (tag rollback `cadangan-v372` = d1032f8). Setelah deploy jalankan
   `python scripts/check_so_mix.py` di Cloud Shell (cek kolom segment/usage/viscosity/volume tabel sell-out dikenali;

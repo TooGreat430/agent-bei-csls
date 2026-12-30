@@ -602,7 +602,8 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
                                 planogram_file_id: str = "", focus: str = "", modifikasi: str = "",
                                 foto_produk: str = "", sumber_foto: str = "", harga_marketplace: str = "",
                                 data_tambahan: str = "", pertanyaan_tambahan: str = "",
-                                file_tambahan: str = "") -> dict[str, Any]:
+                                file_tambahan: str = "", contoh_html: str = "",
+                                master_prompt: str = "") -> dict[str, Any]:
     """Membuat laporan TEMPLATE gabungan "Competitive Battlefield: Review on Planogram & Price Competitiveness" (struktur &
     tampilan MIR V7 ±30 halaman, SELALU utuh). Permintaan user di luar template menjadi bagian terpisah
     "Analisis Tambahan" di akhir laporan (parameter modifikasi).
@@ -637,6 +638,12 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         pertanyaan_tambahan: Pertanyaan ke Data Agent untuk data_tambahan, dipisah ";" (mis. "volume sell-out per
             KLine per kuartal 2025-2026"). Kosongkan bila data sudah ditarik di chat ini.
         file_tambahan: ID file unggahan untuk data_tambahan="file"/"dokumen" (opsional; default file terakhir).
+        contoh_html: CONTOH LAPORAN dari user (cetakan desain): doc_id dokumen unggahan (HTML paling akurat; PDF/
+            PowerPoint/Word/gambar juga diterima). Laporan lalu DIBANGUN MENGIKUTI contoh itu (desain, urutan halaman,
+            elemen) dengan data periode baru + permintaan di modifikasi. "tidak" bila user tidak punya contoh (pakai
+            template standar). Kosongkan pada panggilan pertama bila belum jelas (alat akan menanyakannya).
+        master_prompt: Master prompt / instruksi analisis user: doc_id dokumen atau teks apa adanya. Aturan di
+            dalamnya diikuti bila berlaku (fleksibel). Kosongkan bila tidak ada.
     """
     from .. import battlefield_report as br
     from .. import ptpl_design
@@ -653,11 +660,26 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
         return {"status": "error", "message": err}
     from .. import marketplace as mpl
 
+    ex_kind, ex_doc, ex_content = _battlefield_example(tool_context, contoh_html)
+    master_text = _battlefield_master(tool_context, master_prompt, ex_doc)
+    cetakan_note = ""
+    if ex_kind == "html":
+        got = _battlefield_from_example(tool_context, ds, ex_doc, ex_content, master_text, modifikasi, focus, fmt,
+                                        title, t0)
+        if got:
+            return got
+        cetakan_note = EXAMPLE_FAILED
+        sumber_foto, harga_marketplace = sumber_foto or "otomatis", harga_marketplace or "survei"
+    elif ex_kind == "lain":
+        focus = (focus + "\n" if focus else "") + EXAMPLE_HINT + ex_content[:4000]
+        cetakan_note = EXAMPLE_OTHER.format(name=ex_doc.get("filename", "contoh"))
+    if master_text and ex_kind != "html":
+        focus = (focus + "\n" if focus else "") + "Aturan master prompt user (ikuti bila berlaku):\n" + master_text[:6000]
     modifikasi = template_mod.effective(modifikasi)
     mode = _photo_mode(sumber_foto, foto_produk)
     mp_mode, mp_ref = mpl.parse_mode(harga_marketplace)
     if not mode or not mp_mode:
-        return _ask_inputs(ds, fmt, ask_photo=not mode, ask_market=not mp_mode)
+        return _ask_inputs(ds, fmt, ask_photo=not mode, ask_market=not mp_mode, ask_example=not ex_kind)
     narr = br.generate_narrative(ds, live("company_name"), focus)
     periode = f"{ds['period']['b']} vs {ds['period']['a']}" if ds["has_b"] else ds["period"]["a"]
     title = title.strip() or f"Competitive Battlefield: Review on Planogram & Price Competitiveness {periode}"
@@ -685,7 +707,122 @@ def generate_battlefield_report(tool_context: ToolContext, period: str = "", com
                                               "modifikasi": modifikasi or None})
     return {"status": "ok", "report_title": title, **links, "jumlah_status": ds.get("status_counts"),
             "produk_sorotan": foto_info, "halaman_tambahan": max(len(extra) - 1, 0),
-            "message": "Laporan gabungan Retail × Planogram siap (struktur V7)." + extra_note + mp_note + foto_note}
+            "message": "Laporan gabungan Retail × Planogram siap (struktur V7)." + cetakan_note + extra_note + mp_note
+                       + foto_note}
+
+
+EXAMPLE_FAILED = (" Contoh laporan dari user belum bisa diterapkan penuh pada percobaan ini, jadi laporan memakai "
+                  "template battlefield standar (struktur V7) dengan data terbaru. Sampaikan dengan sopan dan tawarkan "
+                  "mencoba lagi. Jangan menyebut error atau istilah teknis.")
+EXAMPLE_OTHER = (" Contoh '{name}' bukan file HTML, jadi tampilannya mengikuti template battlefield standar (struktur "
+                 "V7) dan isi contoh dipakai sebagai acuan penekanan analisis. Sampaikan: untuk tampilan yang sama "
+                 "persis dengan contoh, user bisa mengunggah versi HTML-nya.")
+EXAMPLE_HINT = ("Contoh laporan user (acuan struktur & penekanan; angka di dalamnya data LAMA, jangan dipakai):\n")
+EXAMPLE_NO = {"tidak", "tidak_ada", "tanpa", "standar", "baku", "none", "no", "default", "template"}
+
+
+def _battlefield_example(tool_context: ToolContext, contoh_html: str) -> tuple[str, dict | None, str]:
+    """('html', doc, html) / ('lain', doc, teks) / ('standar', None, '') / ('', None, '') = belum ditanyakan.
+    Kosong + ada HTML battlefield berhalaman yang diunggah di chat ini -> dipakai otomatis. Tidak pernah melempar."""
+    from .. import battlefield_template as bt
+    from .doc_tools import DOCS_KEY, document_instructions
+
+    ref = (contoh_html or "").strip()
+    docs = list(tool_context.state.get(DOCS_KEY, []) or [])
+    if ref.lower().replace(" ", "_") in EXAMPLE_NO:
+        return "standar", None, ""
+
+    def as_html(doc):
+        is_html = doc.get("jenis") == "HTML" or str(doc.get("filename", "")).lower().endswith((".html", ".htm"))
+        if not is_html or not doc.get("uri"):
+            return ""
+        try:
+            raw = _gcs_text(doc["uri"])
+        except Exception:  # noqa: BLE001
+            logger.warning("battlefield: contoh HTML %s tidak terbaca", doc.get("doc_id"), exc_info=True)
+            return ""
+        return raw if bt.split_template(raw) else ""
+    if ref:
+        doc = next((d for d in docs if d["doc_id"] == ref), None)
+        if not doc:
+            return "", None, ""
+        raw = as_html(doc)
+        if raw:
+            return "html", doc, raw
+        try:
+            text = document_instructions(doc["doc_id"], tool_context.state, limit=20000)
+        except Exception:  # noqa: BLE001
+            text = ""
+        return ("lain", doc, text) if text else ("standar", None, "")
+    for doc in reversed(docs):
+        raw = as_html(doc)
+        if raw and "battlefield" in raw.lower():
+            return "html", doc, raw
+    return "", None, ""
+
+
+def _battlefield_master(tool_context: ToolContext, master_prompt: str, example_doc: dict | None) -> str:
+    """Teks master prompt: doc_id -> isi dokumen; teks -> apa adanya; kosong -> dokumen unggahan bernama *prompt*."""
+    from .doc_tools import DOCS_KEY, document_instructions
+
+    ref = (master_prompt or "").strip()
+    docs = list(tool_context.state.get(DOCS_KEY, []) or [])
+    try:
+        if ref:
+            doc = next((d for d in docs if d["doc_id"] == ref), None)
+            return document_instructions(doc["doc_id"], tool_context.state, limit=60000) if doc else ref
+        skip = (example_doc or {}).get("doc_id")
+        for doc in reversed(docs):
+            if doc["doc_id"] != skip and "prompt" in str(doc.get("filename", "")).lower():
+                return document_instructions(doc["doc_id"], tool_context.state, limit=60000)
+    except Exception:  # noqa: BLE001
+        logger.warning("battlefield: master prompt tidak terbaca", exc_info=True)
+    return ""
+
+
+def _battlefield_from_example(tool_context: ToolContext, ds: dict, doc: dict, html: str, master: str,
+                              modifikasi: str, focus: str, fmt: str, title: str, t0: float) -> dict[str, Any] | None:
+    """Laporan battlefield mengikuti contoh HTML user (cetakan). None -> pemanggil memakai template standar."""
+    from .. import battlefield_template as bt
+    from .. import custom_report as cr
+    from ..config import live
+    from .rfm_tools import _num
+
+    periode = f"{ds['period']['b']} vs {ds['period']['a']}" if ds["has_b"] else ds["period"]["a"]
+    title = title.strip() or f"Competitive Battlefield: Review on Planogram & Price Competitiveness {periode}"
+    request = "\n".join(x for x in (modifikasi.strip(), focus.strip()) if x)
+    budget = max(60.0, _num(live("battlefield_template_budget"), 300) - (time.monotonic() - t0))
+    try:
+        got = bt.fill(html, ds, request, master, title, budget)
+        if not got:
+            return None
+        if fmt == "html":
+            data = got["html"].encode("utf-8")
+        else:
+            data = cr.render_format(title, got["body"], fmt, source=ds.get("source_label") or "")
+    except Exception:  # noqa: BLE001
+        logger.exception("battlefield: laporan dari contoh HTML gagal; pakai template standar")
+        return None
+    links = report_engine.save_output(get_user_id(tool_context), BATTLEFIELD_ID, title, data, fmt,
+                                      report_engine.FORMATS[fmt][1],
+                                      record={"source": "retail_planogram", "periode": ds["period"],
+                                              "modifikasi": modifikasi or None, "contoh": doc.get("filename")})
+    msg = (f"Laporan battlefield dibangun mengikuti contoh '{doc.get('filename', 'HTML')}' (desain & urutan halaman "
+           f"dipertahankan) dengan data {periode}; semua angka dihitung ulang dari data.")
+    if request:
+        msg += " Permintaan modifikasi user sudah diterapkan pada halaman terkait; sebutkan singkat."
+    if got["new_pages"]:
+        msg += f" Ada {got['new_pages']} halaman baru sesuai permintaan."
+    if got["fallback_pages"]:
+        msg += (f" {got['fallback_pages']} halaman disajikan dalam format ringkas (tabel data) agar angkanya tetap "
+                "akurat; sampaikan dengan sopan dan tawarkan membuat ulang bila perlu.")
+    if fmt != "html":
+        msg += (" Versi PDF/PowerPoint mengikuti struktur & isi contoh, tetapi tampilan paling identik ada di format "
+                "HTML; tawarkan versi HTML.")
+    if master:
+        msg += " Aturan master prompt user diikuti sejauh berlaku."
+    return {"status": "ok", "report_title": title, **links, "jumlah_status": ds.get("status_counts"),
+            "halaman": got["pages"], "message": msg}
 
 
 EXTRA_FAILED = (" Kebutuhan tambahan user belum bisa disajikan pada percobaan ini, jadi laporan berisi struktur baku V7. "
@@ -784,16 +921,26 @@ def _photo_mode(sumber_foto: str, foto_produk: str) -> str:
     return ""
 
 
-def _ask_inputs(ds: dict, fmt: str, ask_photo: bool = True, ask_market: bool = True) -> dict[str, Any]:
-    """Klarifikasi ke user SEKALIGUS sebelum laporan dibuat: foto produk sorotan & data harga marketplace."""
+def _ask_inputs(ds: dict, fmt: str, ask_photo: bool = True, ask_market: bool = True,
+                ask_example: bool = False) -> dict[str, Any]:
+    """Klarifikasi ke user SEKALIGUS sebelum laporan dibuat: contoh laporan, foto produk sorotan, harga marketplace."""
     from .. import battlefield_report as br
 
     prods = [f"{h['brand']} {h['series']} ({h['label']}, {h['kind']})" for h in br.highlight_products(ds)]
+    example_q = ("(0) CONTOH LAPORAN: tanyakan apakah user punya contoh laporan battlefield (paling baik file HTML; "
+                 "PDF/PowerPoint juga bisa) yang ingin diikuti tampilannya. Ada -> minta diunggah lalu isi "
+                 "contoh_html=doc_id (pertanyaan foto & marketplace tidak perlu lagi). Tidak ada -> contoh_html=\"tidak\""
+                 " (pakai template battlefield standar).")
     if not prods:                                   # tidak ada kartu produk -> tidak ada yang perlu ditanyakan
+        if ask_example:
+            return {"status": "needs_input", "produk_sorotan": [], "output_format": fmt,
+                    "message": "SEBELUM membuat laporan, tanyakan ke user dengan bahasa sederhana: " + example_q
+                               + " Setelah user menjawab, panggil lagi dengan parameter yang sama + jawaban tersebut "
+                                 "(serta sumber_foto=\"otomatis\" dan harga_marketplace=\"survei\")."}
         return {"status": "needs_input", "produk_sorotan": [], "output_format": fmt,
                 "message": "Tidak ada produk sorotan; panggil lagi alat ini dengan sumber_foto=\"otomatis\" dan "
                            "harga_marketplace=\"survei\"."}
-    parts = []
+    parts = [example_q] if ask_example else []
     if ask_photo:
         parts.append("(1) FOTO: apakah user ingin mengunggah foto produk tersebut? Jika ya, minta diunggah (sebutkan "
                      "foto untuk produk mana) lalu isi foto_produk=\"NAMA PRODUK=doc_id\". Tidak punya / pakai data "
