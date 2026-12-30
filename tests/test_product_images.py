@@ -129,9 +129,14 @@ class VmCandidatesTest(unittest.TestCase):
         live = {"vm_image_min_confidence": 0.9, "vm_image_dataset": "vm-p.ptpl_result",
                 "vm_image_bucket": "vmb", "vm_image_prefix": "shelves/processed_image"}
         fake_bq = NS(ScalarQueryParameter=lambda *a: a, QueryJobConfig=lambda **k: k)
-        with mock.patch.dict(sys.modules, {"google.cloud.bigquery": fake_bq}), \
-                mock.patch("library_agent.clients.bigquery_client", return_value=NS(query=query)), \
-                mock.patch("library_agent.config.live", side_effect=live.get):
+        import contextlib
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.dict(sys.modules, {"google.cloud.bigquery": fake_bq}))
+            gc = sys.modules.get("google.cloud")
+            if gc is not None:   # Cloud Shell: bigquery asli sudah terimpor uji lain -> atribut paket ikut diganti
+                stack.enter_context(mock.patch.object(gc, "bigquery", fake_bq, create=True))
+            stack.enter_context(mock.patch("library_agent.clients.bigquery_client", return_value=NS(query=query)))
+            stack.enter_context(mock.patch("library_agent.config.live", side_effect=live.get))
             out = pi.vm_candidates("shell", "Rimula R4 Plus", "15w-40")
         self.assertIn("`vm-p.ptpl_result.planogram_validation_log`", seen["sql"])
         self.assertIn("l.status = 'SALAH' AND c.sku_name = l.corrected_sku", seen["sql"])

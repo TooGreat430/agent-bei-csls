@@ -163,6 +163,8 @@ class ToolFlowTest(unittest.TestCase):
             mock.patch("library_agent.report_engine.save_output", side_effect=save),
             mock.patch("library_agent.tools.report_tools._gcs_text", return_value=TEMPLATE),
             mock.patch("library_agent.report_engine.generate_text", side_effect=fake_gen(self.ds)),
+            # foto SKU: jangan sentuh bucket/BigQuery asli (di Cloud Shell mengganggu uji lain, mis. test_product_images)
+            mock.patch("library_agent.product_images.lookup", return_value=(None, "")),
         ]
         for p in self.patches:
             p.start()
