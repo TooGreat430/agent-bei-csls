@@ -114,6 +114,7 @@ lengkap 01/02 (±4 MB) jangan dibaca seluruhnya — cari dengan grep kata kunci 
 - **TEMPLATE BATTLEFIELD STANDAR DIKUNCI** di versi yang disukai klien (v3.8.1 spacing + KLine + SO, commit 7bbbf80).
   Jangan ubah `battlefield_report.py`/`battlefield_data.py`/`battlefield_dims.py`/tema V7 tanpa persetujuan Jason;
   kebutuhan baru lewat mode cetakan (`battlefield_template.py`) atau "Analisis Tambahan".
+- **31 Des — perbaikan cetakan**: HTML di chat TIDAK lagi dipakai otomatis (ditanyakan; "template battlefield" = standar); `LAYOUT_GUARD` (teks tak menabrak footer, font tabel seragam) + larangan nama field teknis. Foto SKU di cetakan: slot `<img>` contoh (kartu produk P06B) diisi foto produk sorotan dari jalur standar (unggahan → pustaka → Visual Merchandiser), tanpa foto → slot dihapus + pesan jujur. Belum commit/deploy.
 - **30 Des — v3.8.3 Battlefield cetakan HTML (flex)**: `battlefield_template.py` + `generate_battlefield_report(contoh_html,
   master_prompt, modifikasi)` — laporan mengikuti contoh HTML user (V7 30 halaman terbaca), angka dari kode, grafik kode,
   cadangan per halaman → template standar. Belum commit/deploy. Setelah deploy uji di GE: unggah V7 HTML + master prompt +

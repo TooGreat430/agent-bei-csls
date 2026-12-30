@@ -35,6 +35,9 @@ _SECTION = re.compile(r"<section\b[^>]*>.*?</section>", re.S | re.I)
 _SVG = re.compile(r"<svg\b.*?</svg>", re.S | re.I)
 _GRAFIK = re.compile(r"\[\[GRAFIK:([A-Za-z0-9_\-]+)\]\]")
 _ASAL = re.compile(r"\[\[GRAFIK_ASAL_\d+\]\]")
+_IMG = re.compile(r"<img\b[^>]*>", re.I)
+_FOTO = re.compile(r"\[\[FOTO:([A-Za-z0-9_\-]+)\]\]")
+_FOTO_ASAL = re.compile(r"\[\[FOTO_ASAL_\d+\]\]")
 
 
 # ==========================================================================
@@ -93,6 +96,68 @@ def mask_page(section_html: str) -> tuple[str, int]:
         n += 1
         return f"[[GRAFIK_ASAL_{n}]]"
     return _SVG.sub(sub, section_html), n
+
+
+# Pengaman tata letak (31 Des, keluhan teks menabrak footer & ukuran font tabel tidak seragam): halaman contoh
+# berukuran tetap (overflow:hidden, footer absolut). Isi baru bisa lebih panjang -> halaman boleh memanjang dan
+# footer selalu di bawah isi; tabel memakai satu ukuran font yang terbaca.
+LAYOUT_GUARD = """<style id="ge-layout-guard">
+body section.page, body section.report-page { height: auto !important; min-height: 210mm;
+  overflow: visible !important; padding-bottom: 16mm !important; }
+body section .footer, body section .foot { position: absolute !important; bottom: 4mm !important; }
+body section table td, body section table th { font-size: 7px !important; line-height: 1.2 !important; }
+body section .callout, body section .small, body section [class*="note"], body section [class*="commentary"] {
+  font-size: 7.4px !important; line-height: 1.3 !important; }
+body section code { font-family: inherit; background: none; }
+</style>"""
+
+
+def mask_images(section_html: str) -> tuple[str, int]:
+    """Gambar contoh (foto produk dari internet) -> penanda [[FOTO_ASAL_n]]: slotnya diisi foto SKU dari sistem."""
+    n = 0
+
+    def sub(_m):
+        nonlocal n
+        n += 1
+        return f"[[FOTO_ASAL_{n}]]"
+    return _IMG.sub(sub, section_html), n
+
+
+def photo_slots(photos: list[dict] | None) -> dict[str, dict]:
+    """Foto produk sorotan -> {id penanda: {...}}. photos: [{brand, series, label, segmen, data(bytes|None), src}]."""
+    out = {}
+    for i, p in enumerate(photos or [], 1):
+        out[f"produk{i}"] = p
+    return out
+
+
+def _photo_tag(p: dict) -> str:
+    from .ptpl_design import _img_uri
+
+    uri = _img_uri(p.get("data"))
+    if not uri:
+        return ""
+    alt = _html.escape(f"{p.get('brand', '')} {p.get('series', '')}".strip(), quote=True)
+    return f'<img src="{uri}" alt="{alt}" style="object-fit:contain">'
+
+
+def insert_photos(section_html: str, slots: dict[str, dict]) -> str:
+    """[[FOTO:id]] -> foto SKU (data URI); slot contoh tersisa diisi foto yang belum dipakai, sisanya dikosongkan.
+    Produk tanpa foto -> slot dihapus (tidak ada kotak kosong / gambar rusak)."""
+    used = set()
+
+    def sub(m):
+        cid = m.group(1)
+        if cid in slots:
+            used.add(cid)
+            return _photo_tag(slots[cid])
+        return ""
+    out = _FOTO.sub(sub, section_html)
+    left = [p for cid, p in slots.items() if cid not in used]
+
+    def asal(_m):
+        return _photo_tag(left.pop(0)) if left else ""
+    return _FOTO_ASAL.sub(asal, out)
 
 
 def strip_web(section_html: str) -> str:
@@ -296,8 +361,20 @@ def _clip(text: str, n: int) -> str:
 
 
 def page_prompt(example: str, data: dict, charts: dict[str, dict], meta: dict, period: dict, master: str,
-                request: str, page_note: str, bad: list[str] | None = None) -> str:
+                request: str, page_note: str, bad: list[str] | None = None,
+                photos: dict[str, dict] | None = None) -> str:
     chart_list = "\n".join(f"- [[GRAFIK:{cid}]] — {c['desc']}" for cid, c in charts.items()) or "- (tidak ada)"
+    photo_rule = ""
+    if photos:
+        plist = "\n".join(f"- [[FOTO:{pid}]] — {p.get('brand', '')} {p.get('series', '')} ({p.get('label', '')}, "
+                          f"{p.get('segmen', '')}); foto {'tersedia' if p.get('data') else 'BELUM tersedia'}"
+                          for pid, p in photos.items())
+        photo_rule = f"""
+FOTO PRODUK: di posisi [[FOTO_ASAL_n]] (foto produk di contoh) tulis penanda [[FOTO:id]] produk yang dibahas kartu
+itu. Kartu produk diisi PRODUK SOROTAN berikut (urutan sama), BUKAN produk contoh lama. Foto "BELUM tersedia" -> tetap
+tulis penandanya (sistem mengosongkan) tanpa menyebut sumber foto. Jangan menulis <img> sendiri.
+{plist}
+"""
     fix = ""
     if bad:
         fix = ("\nPERBAIKAN WAJIB: angka berikut di jawaban sebelumnya TIDAK ADA di DATA (kemungkinan disalin dari "
@@ -324,13 +401,18 @@ ATURAN
 7. Ikuti MASTER PROMPT dan PERMINTAAN USER bila berlaku untuk halaman ini (CATATAN HALAMAN di bawah). Jika permintaan
    tidak menyangkut halaman ini, cukup perbarui datanya.
 8. Footer: ganti label "Chat GPT Analytics" (bila ada) dengan "GE MIR-PTPL Analysis".
+9. Halaman berukuran tetap (A4 landscape): panjang teks narasi/catatan TIDAK BOLEH melebihi contoh (usahakan sama
+   atau lebih ringkas). Jangan menambah paragraf/catatan baru kecuali diminta user.
+10. Teks yang terlihat user dalam bahasa bisnis: DILARANG menulis nama field/kolom teknis (mis. idx_dyn, score_cagr,
+   price_ok, n_price_ptpl, weak_sr, comp_threat), kata "JSON"/"dataset"/"DATA", atau teks dalam backtick/<code>.
+   Pakai istilah bisnis (Indeks Dinamika, sampel harga, region lemah, ancaman kompetitor, "data belum tersedia").
 {fix}
 HALAMAN: {meta.get('kicker') or meta.get('title') or '(tanpa kicker)'}
 CATATAN HALAMAN DARI PERMINTAAN USER: {page_note or '-'}
 
 GRAFIK TERSEDIA:
 {chart_list}
-
+{photo_rule}
 PERMINTAAN USER:
 {_clip(request or '-', 4000)}
 
@@ -368,7 +450,7 @@ def page_pool(data: dict, extra: str = "") -> list[float]:
 def check_page(section_html: str, pool: list[float]) -> list[str]:
     from .custom_report import check_numbers
 
-    text = _GRAFIK.sub(" ", section_html)
+    text = _FOTO.sub(" ", _GRAFIK.sub(" ", section_html))
     text = re.sub(r"style=\"[^\"]*\"", "", text)            # lebar bar (%) bukan angka laporan
     return check_numbers(text, pool)
 
@@ -477,7 +559,8 @@ def _note_for(plan: dict, page: dict) -> str:
 
 
 def fill(template_html: str, ds: dict[str, Any], request: str = "", master: str = "", title: str = "",
-         budget_s: float = 300.0, gen: Callable[[str], str] | None = None) -> dict[str, Any] | None:
+         budget_s: float = 300.0, gen: Callable[[str], str] | None = None,
+         photos: list[dict] | None = None) -> dict[str, Any] | None:
     """Isi contoh HTML dengan dataset. {'html', 'body', 'pages', 'fallback_pages', 'new_pages'} atau None (pakai
     template standar). gen: fungsi teks model (default report_engine.generate_text; diganti di uji)."""
     from .report_engine import generate_text
@@ -490,11 +573,23 @@ def fill(template_html: str, ds: dict[str, Any], request: str = "", master: str 
     t0 = time.monotonic()
     plan = plan_modifications(request, master, parts["pages"])
     jobs: list[dict] = []
+    slots = photo_slots(photos)
+    photo_pages = 0
     for i, pg in enumerate(parts["pages"]):
-        masked, _ = mask_page(strip_web(pg["html"]))
+        with_img, n_img = mask_images(pg["html"])
+        masked, _ = mask_page(strip_web(with_img))
         data = page_data(ds, pg["key"], pg["layout"])
+        pslots = {}
+        if n_img and slots and pg["layout"] == "content":     # halaman berfoto produk (V7: kartu P06B)
+            pslots = slots
+            photo_pages += 1
+            data = {**data, "produk_sorotan": [{k: p.get(k) for k in (
+                "brand", "series", "label", "segmen", "viscosity", "comp_exposure", "white_space", "price")}
+                for p in slots.values()]}
+        elif n_img:
+            masked = _FOTO_ASAL.sub("", masked)
         jobs.append({"i": float(i), "page": pg, "example": masked, "data": data, "charts": page_charts(ds, pg["key"]),
-                     "note": _note_for(plan, pg)})
+                     "note": _note_for(plan, pg), "photos": pslots})
     for j, np_ in enumerate(plan.get("halaman_baru") or []):
         after = str(np_.get("setelah", ""))
         idx = next((k for k, x in enumerate(jobs) if x["page"]["key"] == after), len(parts["pages"]) - 1)
@@ -505,7 +600,7 @@ def fill(template_html: str, ds: dict[str, Any], request: str = "", master: str 
               "title": np_.get("judul", ""), "layout": "content"}
         jobs.append({"i": idx + 0.5 + j * 0.01, "page": pg, "example": sib["example"],
                      "data": {**page_data(ds, "*"), "permintaan": np_.get("isi", "")},
-                     "charts": {}, "note": f"HALAMAN BARU — kicker '{pg['kicker']}', judul '{pg['title']}': "
+                     "charts": {}, "photos": {}, "note": f"HALAMAN BARU — kicker '{pg['kicker']}', judul '{pg['title']}': "
                                            f"{np_.get('isi', '')}. Pakai gaya contoh, isi baru sesuai permintaan."})
 
     # ambang/aturan di master prompt & permintaan user (mis. "≥70%") boleh disebut; konstanta metodologi dataset juga
@@ -520,7 +615,7 @@ def fill(template_html: str, ds: dict[str, Any], request: str = "", master: str 
                 break
             try:
                 text = gen(page_prompt(job["example"], job["data"], job["charts"], job["page"], period, master,
-                                       request, job["note"], bad))
+                                       request, job["note"], bad, job["photos"]))
             except Exception:  # noqa: BLE001
                 logger.exception("battlefield cetakan: halaman %s gagal ditulis", job["page"].get("key"))
                 break
@@ -530,7 +625,7 @@ def fill(template_html: str, ds: dict[str, Any], request: str = "", master: str 
                 continue
             bad = check_page(sec, pool)
             if not bad:
-                return strip_web(insert_charts(sec, job["charts"])), False
+                return insert_photos(strip_web(insert_charts(sec, job["charts"])), job["photos"]), False
             logger.warning("battlefield cetakan: %s angka tidak terverifikasi %s", job["page"].get("key"), bad[:8])
         return fallback_page(job["page"], job["data"], job["charts"], period), True
 
@@ -556,6 +651,8 @@ def fill(template_html: str, ds: dict[str, Any], request: str = "", master: str 
     head = parts["head"]
     if title:
         head = re.sub(r"<title>.*?</title>", f"<title>{_html.escape(title)}</title>", head, count=1, flags=re.S | re.I)
-    doc = head + "\n" + parts["styles"] + "\n" + body + "\n" + parts["scripts"] + "\n</body>\n</html>\n"
+    doc = (head + "\n" + parts["styles"] + "\n" + LAYOUT_GUARD + "\n" + body + "\n" + parts["scripts"]
+           + "\n</body>\n</html>\n")
     return {"html": doc, "body": body, "pages": len(results), "fallback_pages": n_fb,
-            "new_pages": len(plan.get("halaman_baru") or [])}
+            "new_pages": len(plan.get("halaman_baru") or []), "photo_pages": photo_pages,
+            "photos_shown": body.count('<img src="data:image/')}

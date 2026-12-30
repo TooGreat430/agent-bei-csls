@@ -719,6 +719,9 @@ BATTLEFIELD_RULES = """  BATTLEFIELD — CONTOH LAPORAN USER, MASTER PROMPT, PER
     diterima) -> generate_battlefield_report(contoh_html=<doc_id contoh>). Laporan DIBANGUN MENGIKUTI contoh itu
     (desain, urutan halaman, elemen) dengan data periode baru; angka tetap dihitung kode (angka lama di contoh tidak
     dipakai). JANGAN menolak, JANGAN memakai template standar bila ada contoh, JANGAN menyalin isi contoh ke focus.
+    contoh_html diisi HANYA bila user (di permintaan ini) mengunggah/menyebut contoh untuk diikuti. User minta
+    "template battlefield" / "laporan battlefield standar" / "tanpa modifikasi" -> contoh_html="tidak", walaupun di
+    chat ada file HTML lama. Ragu -> kosongkan; alat akan menanyakan.
   - Master prompt (dokumen atau teks panjang aturan analisis) -> master_prompt=<doc_id> (atau teksnya). Aturan di
     dalamnya diikuti bila berlaku; yang tidak diminta tidak perlu ditambahkan.
   - Permintaan perubahan dari user (tambah elemen/kolom/chart di halaman tertentu, ubah urutan, halaman baru,

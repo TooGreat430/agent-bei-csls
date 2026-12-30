@@ -44,6 +44,8 @@ def fake_gen(ds, bad_kicker=""):
         m = re.search(r": (\d+)[,}]", data)                              # angka asli dari DATA halaman ini
         n = int(m.group(1)) if m else 0
         chart = "[[GRAFIK:pergeseran_existing]]" if kicker.startswith("P03C") else ""
+        if "[[FOTO:produk1]]" in prompt:                                   # halaman berfoto: model menulis penanda
+            chart += "<div class=\"competitor-proof-card\">[[FOTO:produk1]]</div>"
         return (f"```html\n<section class=\"page\"><div class=\"kicker\">{kicker}</div>{chart}"
                 f"<p>{num(n)} outlet · {ds['period']['a']}</p>"
                 "<div class=\"footer\">Chat GPT Analytics</div></section>\n```")
@@ -121,6 +123,25 @@ class FillTest(unittest.TestCase):
         self.assertNotIn("999.999", got["html"])
         self.assertIn("P11 · SALES REGION", got["html"])                # struktur halaman tetap
 
+    def test_insert_photos_fills_slots_and_drops_missing(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"1" * 10
+        slots = bt.photo_slots([{"brand": "Shell", "series": "AX7", "data": png},
+                                {"brand": "Castrol", "series": "Go", "data": None}])
+        masked, n = bt.mask_images('<div><img src="https://x/a.jpg"><img src="https://x/b.jpg"></div>')
+        self.assertEqual(n, 2)
+        out = bt.insert_photos(masked.replace("[[FOTO_ASAL_1]]", "[[FOTO:produk2]]"), slots)
+        self.assertEqual(out.count("data:image/png"), 1)                 # produk2 tanpa foto -> slot kosong
+        self.assertNotIn("[[", out)
+        self.assertIn('alt="Shell AX7"', out)
+
+    def test_layout_guard_and_business_language_rules(self):
+        got = bt.fill(TEMPLATE, self.ds, gen=fake_gen(self.ds))
+        self.assertIn('id="ge-layout-guard"', got["html"])
+        self.assertLess(got["html"].index("ge-layout-guard"), got["html"].index("<section"))
+        prompt = bt.page_prompt("<section></section>", {}, {}, {}, {"a": "2026-Q4", "b": "2026-Q1"}, "", "", "")
+        self.assertIn("idx_dyn", prompt)          # disebut sebagai contoh yang DILARANG
+        self.assertIn("TIDAK BOLEH melebihi contoh", prompt)
+
     def test_too_many_failures_returns_none(self):
         def broken(prompt, *a, **k):
             raise RuntimeError("model down")
@@ -184,15 +205,55 @@ class ToolFlowTest(unittest.TestCase):
                                           compare_period="2026-Q1", output_format="html", contoh_html="d1")
         self.assertEqual(res["status"], "ok")
         self.assertIn("mengikuti contoh", res["message"])
+        # 31 Des: agent sempat klaim foto dari sistem padahal tidak ada -> pesan jujur, kotak foto dikosongkan
+        self.assertIn("BELUM tersedia", res["message"])
+        self.assertIn("JANGAN mengatakan foto diambil dari sistem", res["message"])
+        self.assertNotIn(b"<img", self.saved["data"])
+        self.assertNotIn(b"FOTO", self.saved["data"])                      # tidak ada penanda tersisa
         self.assertEqual(self.saved["record"]["contoh"], "PTPL_Competitive_Battlefield_V7.html")
         self.assertIn(b".kicker{color:#1d6fa5}", self.saved["data"])
 
-    def test_battlefield_html_in_chat_is_used_without_asking(self):
+    def test_example_gets_sku_photos_from_system(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 20
+        docs = [{"doc_id": "d1", "filename": "V7.html", "jenis": "HTML", "uri": "gs://b/d1.html"}]
+        with mock.patch("library_agent.product_images.lookup", return_value=(png, "pustaka foto")):
+            res = generate_battlefield_report(tool_context=self._ctx("c8", docs), period="2026-Q4",
+                                              compare_period="2026-Q1", output_format="html", contoh_html="d1")
+        self.assertEqual(res["status"], "ok")
+        self.assertIn(b'<img src="data:image/png;base64,', self.saved["data"])
+        self.assertNotIn(b"shopee", self.saved["data"])                    # foto web contoh tetap dibuang
+        self.assertIn("dipasang", res["message"])
+        self.assertTrue(any(i["foto"] == "pustaka foto" for i in res["produk_sorotan"]))
+
+    def test_example_without_photos_when_user_says_no_photo(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        docs = [{"doc_id": "d1", "filename": "V7.html", "jenis": "HTML", "uri": "gs://b/d1.html"}]
+        with mock.patch("library_agent.product_images.lookup", return_value=(b"\xff\xd8x", "pustaka foto")) as lk:
+            res = generate_battlefield_report(tool_context=self._ctx("c9", docs), output_format="html",
+                                              contoh_html="d1", sumber_foto="tanpa")
+        self.assertEqual(res["status"], "ok")
+        lk.assert_not_called()
+        self.assertNotIn(b"<img", self.saved["data"])
+
+    def test_html_in_chat_is_not_used_automatically_but_offered(self):
+        # 31 Des: HTML lama di chat sempat membuat "template battlefield" biasa ikut meniru contoh -> sekarang ditanya
         from library_agent.tools.report_tools import generate_battlefield_report
         docs = [{"doc_id": "d7", "filename": "laporan.html", "jenis": "HTML", "uri": "gs://b/d7.html"}]
         res = generate_battlefield_report(tool_context=self._ctx("c2", docs), output_format="html")
+        self.assertEqual(res["status"], "needs_input")
+        self.assertIn("laporan.html", res["message"])
+        self.assertIn("d7", res["message"])
+        self.assertNotIn("data", self.saved)
+
+    def test_standard_request_ignores_html_in_chat(self):
+        from library_agent.tools.report_tools import generate_battlefield_report
+        docs = [{"doc_id": "d7", "filename": "laporan.html", "jenis": "HTML", "uri": "gs://b/d7.html"}]
+        res = generate_battlefield_report(tool_context=self._ctx("c6", docs), output_format="html",
+                                          sumber_foto="otomatis", harga_marketplace="survei")
         self.assertEqual(res["status"], "ok")
-        self.assertIn("mengikuti contoh", res["message"])
+        self.assertNotIn("mengikuti contoh", res["message"])
+        self.assertNotIn(b".kicker{color:#1d6fa5}", self.saved["data"])
 
     def test_no_example_asks_once_together_with_photo_and_market(self):
         from library_agent.tools.report_tools import generate_battlefield_report
