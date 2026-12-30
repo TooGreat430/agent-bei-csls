@@ -107,19 +107,6 @@ class SampleTemplateTest(unittest.TestCase):
         self.assertEqual(sum(p.get("layout") == "divider" for p in self.pages), 3)
         self.assertTrue(all(not p.get("draft") for p in self.pages))
 
-    def test_p14_data_lineage(self):
-        """Master prompt MIR §2/§12: P14 memuat pemetaan sumber data & rumus, termasuk periode baseline."""
-        txt = " ".join(str(p) for p in self.pages if "P14" in p.get("kicker", ""))
-        for part in ("Sumber data & metodologi", "Dinamika pasar", "Kepentingan SO", "Indeks prioritas",
-                     "bukan market share", str(self.ds["period"]["b"])):
-            self.assertIn(part, txt)
-
-    def test_p13_momentum_diagnoses(self):
-        """Master prompt §9: action matrix juga memuat True Threat & Conversion Window."""
-        txt = str(next(p for p in self.pages if "P13" in p.get("kicker", "")))
-        self.assertIn("True Threat", txt)
-        self.assertIn("Conversion Window", txt)
-
     def test_battlefield_prompt_rules_shared(self):
         """Aturan lampiran V7 / 'Q4 vs Q1' / 'lanjutkan' ada di agent data, laporan, dan file."""
         from library_agent import prompts

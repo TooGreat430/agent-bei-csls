@@ -218,12 +218,6 @@ GUARD = "Carry outlet = exposure/distribusi, BUKAN market share. Cross-tab = aso
 TONE_STATUS = {"Pemenang Kompetitif": "ig", "Double Jeopardy": "ir", "Gap Harga": "ir", "Gap Eksekusi": "iw",
                "Gap Ekonomi": "iw", "Gap Ekonomi + Eksekusi": "iw"}
 ACTION_OF = {a[0]: a[3].lower() for a in ACTIONS}
-MOMENTUM_ACTIONS = [
-    ("True Threat", "TRUE THREAT", "Outlet kompetitor ↑ + AV ↑ (vs pembanding)", "Sales + Brand",
-     "Pertahankan KIMAP head-to-head: availability, visibility, rekomendasi mekanik", "Pertumbuhan kompetitor tertahan"),
-    ("Conversion Window", "CONVERSION WINDOW", "Outlet kompetitor ↓ + AV ↓ (vs pembanding)", "Sales",
-     "Konversi selektif outlet kompetitor yang melemah", "Exposure PTPL ↑"),
-]
 
 
 def rpl(v: Any) -> str:
@@ -1072,13 +1066,7 @@ def _p_sales(ds, narr, x) -> list[dict]:
         arows.append({"cells": [{"t": diag, "cls": "nm"}, signal, str(len(ex)),
                                 ", ".join(p["ptpl"] for p in ex[:2]) or "—", owner, action, metric],
                       "cls": "hl" if diag == "Double Jeopardy" and ex else ""})
-    # Diagnosis momentum kompetitor (master prompt §9 / V7 P13): dari P10, bukan status produk PTPL
-    moms = (ds.get("threats") or []) + (ds.get("conversion") or [])
-    for diag, typ, signal, owner, action, metric in MOMENTUM_ACTIONS:
-        ex = [m for m in moms if m.get("type") == typ]
-        arows.append({"cells": [{"t": diag, "cls": "nm"}, signal, str(len(ex)) if ds.get("has_b") else "n/a",
-                                ", ".join(f"{m['brand']} {m['series']}" for m in ex[:2]) or "—", owner, action, metric]})
-    rec_rows =[{"cells": [{"t": r["temuan"], "cls": "nm"}, r["implikasi"], r["aksi"], r["owner"]]}
+    rec_rows = [{"cells": [{"t": r["temuan"], "cls": "nm"}, r["implikasi"], r["aksi"], r["owner"]]}
                 for r in narr.get("rekomendasi", [])[:6]]
     pages.append({**common, "kicker": "P13 · ACTIONABLE INSIGHTS", "title": "Action matrix — dari diagnosis ke owner",
                   "sub": "Prinsip: jangan membuat aksi harga untuk masalah distribusi/eksekusi, dan sebaliknya",
@@ -1104,34 +1092,5 @@ def _p_sales(ds, narr, x) -> list[dict]:
                      "sub": "Jejak sumber angka per KIMAP"}, [],
                     [("Validasi KIMAP", pa, ["KIMAP", "Seri PTPL", "Outlet", "AV", "Sampel harga PTPL", "Sampel pembanding",
                                              "Basis harga", "Status"], [0.9, 1.5, 0.7, 0.5, 0.8, 0.8, 1.5, 0.9], vrows)],
-                    [{"type": "note", "text": " ".join(notes)},
-                     {"type": "sec", "title": "Sumber data & metodologi", "acc": "Jejak angka laporan"},
-                     {"type": "table", "columns": ["Komponen", "Sumber / rumus"], "widths": [1.4, 6.6],
-                      "rows": _sec_rows(lineage_rows(ds))}])
+                    [{"type": "note", "text": " ".join(notes)}])
     return pages
-
-
-def lineage_rows(ds: dict[str, Any]) -> list[dict]:
-    """Pemetaan sumber data & rumus (master prompt MIR §2, §12, §14): dari mana setiap kelompok angka berasal."""
-    per = ds.get("period", {})
-    so = ds.get("so_mix") or {}
-    so_txt = (f"Sell-out {so.get('source') or 'BigQuery'} bulan {so.get('month')}: porsi Kiloliter Approved dalam "
-              "Segmen × Usage (segmen, usage, viskositas dibaca dari nama produk, hanya oli mesin)"
-              if so.get("available") else "Tidak tersedia untuk periode ini — dimensi SO ditampilkan “—”")
-    rows = [
-        ("Periode", f"Utama {per.get('a')}" + (f" · baseline/pembanding {per.get('b')}" if per.get("b") else "")
-         + " (kuartal kalender; hanya bulan yang ada di data yang terhitung)"),
-        ("Sumber", (ds.get("notes") or {}).get("sumber") or ds.get("source_label") or "BigQuery"),
-        ("Planogram", "Outlet carry = jumlah outlet unik yang men-carry; AV = rata-rata skor AV survei rak (satu outlet satu "
-                      "suara). Carry = exposure, bukan market share."),
-        ("Harga & margin", f"Rata-rata harga jual, harga tebus, margin, TOV survei per KIMAP (≥ {ds.get('min_price_n')} "
-                           "sampel); kunci gabung KIMAP — kompetitor dengan KIMAP sama = head-to-head."),
-        ("Status produk", "Harga ✓ = harga jual PTPL lebih rendah; Ekonomi ✓ = margin PTPL tidak lebih kecil; Planogram ✓ "
-                          f"= rasio carry ≥ {ds.get('ratio_line'):g}% dan gap AV ≥ 0."),
-        ("Dinamika pasar", f"{KLINE_SOURCE}; MCO CAGR ML 2024–2029, PCO/Commercial 2025–2030 (horizon berbeda, "
-                           "dibaca relatif)."),
-        ("Kepentingan SO", so_txt),
-        ("Indeks prioritas", "Rata-rata indeks dimensi yang tersedia, dinormalisasi ke kategori dengan ≥ 4/5 bukti; "
-                             "data kosong ditandai “—”, tidak diisi proksi."),
-    ]
-    return [{"cells": [{"t": k, "cls": "nm"}, v]} for k, v in rows]
