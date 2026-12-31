@@ -141,6 +141,8 @@ class FillTest(unittest.TestCase):
         prompt = bt.page_prompt("<section></section>", {}, {}, {}, {"a": "2026-Q4", "b": "2026-Q1"}, "", "", "")
         self.assertIn("idx_dyn", prompt)          # disebut sebagai contoh yang DILARANG
         self.assertIn("TIDAK BOLEH melebihi contoh", prompt)
+        self.assertIn("body section h2 {", bt.LAYOUT_GUARD)                 # 1 Jan: judul subbagian terlalu besar
+        self.assertIn("Jangan menulis font-size", prompt)
 
     def test_too_many_failures_returns_none(self):
         def broken(prompt, *a, **k):

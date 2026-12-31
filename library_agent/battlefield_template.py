@@ -109,6 +109,11 @@ body section table td, body section table th { font-size: 7px !important; line-h
 body section .callout, body section .small, body section [class*="note"], body section [class*="commentary"] {
   font-size: 7.4px !important; line-height: 1.3 !important; }
 body section code { font-family: inherit; background: none; }
+body section h2 { font-size: 11px !important; line-height: 1.25 !important; margin: 6px 0 3px !important; }
+body section h3 { font-size: 8.5px !important; line-height: 1.25 !important; }
+body section h2 span, body section h2 small, body section h3 span, body section h3 small {
+  font-size: 7.4px !important; font-weight: 400 !important; margin-left: 6px; color: #5b6f7c; }
+body section p, body section li { font-size: 7.4px; line-height: 1.3; }
 </style>"""
 
 
@@ -406,6 +411,9 @@ ATURAN
 10. Teks yang terlihat user dalam bahasa bisnis: DILARANG menulis nama field/kolom teknis (mis. idx_dyn, score_cagr,
    price_ok, n_price_ptpl, weak_sr, comp_threat), kata "JSON"/"dataset"/"DATA", atau teks dalam backtick/<code>.
    Pakai istilah bisnis (Indeks Dinamika, sampel harga, region lemah, ancaman kompetitor, "data belum tersedia").
+11. Tipografi: pakai HANYA tag & class yang ada di contoh (jangan membuat class/heading baru). Judul subbagian dan
+   keterangannya dipisah: keterangan di <span> dalam judul atau di <p class="small"> di bawahnya, bukan disambung
+   dalam satu teks judul. Jangan menulis font-size di atribut style.
 {fix}
 HALAMAN: {meta.get('kicker') or meta.get('title') or '(tanpa kicker)'}
 CATATAN HALAMAN DARI PERMINTAAN USER: {page_note or '-'}
