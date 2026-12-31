@@ -93,6 +93,20 @@ class TovTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn("CAST(NULL AS FLOAT64) AS TOV_L", calls[1])
         self.assertEqual(list(df.columns), bd.PRICE_COLS)
+        # 1 Jan: HET & Harga Tebus ikut ditarik (sebelumnya kolom ini selalu "—" di laporan V7)
+        self.assertIn("HET AS FLOAT64", calls[0])
+        self.assertIn("HARGA_TEBUS AS FLOAT64", calls[0])
+        self.assertIn("S_HT", bd.PRICE_COLS)
+
+    def test_price_includes_het_and_harga_tebus(self):
+        import pandas as pd
+        row = {"PERIOD": "A", "SR": "SR1", "SEGMENT": "MCO", "USAGE": "AUTOMATIC", "VISCOSITY": "10W-30",
+               "KIMAP": "1", "BRAND": "SHELL", "QNR": "", "S_HJ": 200000.0, "N_HJ": 2, "S_HTO": 170000.0,
+               "N_HTO": 2, "S_MARG": 20000.0, "N_MARG": 2, "S_TOV": 0.0, "N_TOV": 0, "S_HET": 230000.0,
+               "N_HET": 2, "S_HT": 175000.0, "N_HT": 2}
+        got = bd._price_cat(pd.DataFrame([row], columns=bd.PRICE_COLS), "MCO", "AUTOMATIC", "10W-30", "SHELL", 1)
+        self.assertEqual(got["het"], 115000)
+        self.assertEqual(got["harga_tebus"], 87500)
 
 
 class DatasetTextTest(unittest.TestCase):

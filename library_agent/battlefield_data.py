@@ -49,7 +49,9 @@ WITH base AS (
     SAFE_DIVIDE(CAST(HARGA_JUAL AS FLOAT64), {content}) AS HJ_L,
     SAFE_DIVIDE(CAST(HTO AS FLOAT64), {content}) AS HTO_L,
     SAFE_DIVIDE(CAST(MARGIN_SURVEY AS FLOAT64), {content}) AS MARG_L,
-    {tov} AS TOV_L
+    {tov} AS TOV_L,
+    SAFE_DIVIDE(SAFE_CAST(HET AS FLOAT64), {content}) AS HET_L,
+    SAFE_DIVIDE(SAFE_CAST(HARGA_TEBUS AS FLOAT64), {content}) AS HT_L
   FROM `{table}`
   WHERE AVAILABILITY = '1' AND OUTLIER_HTO = 'DATA USE' AND OUTLIER_HET = 'DATA USE'
     AND KIMAP IS NOT NULL AND {content} > 0
@@ -58,12 +60,14 @@ WITH base AS (
 )
 SELECT IF(D BETWEEN @a_start AND @a_end, 'A', 'B') AS PERIOD, SR, SEGMENT, USAGE, VISCOSITY, KIMAP, BRAND, QNR,
   SUM(HJ_L) AS S_HJ, COUNT(HJ_L) AS N_HJ, SUM(HTO_L) AS S_HTO, COUNT(HTO_L) AS N_HTO,
-  SUM(MARG_L) AS S_MARG, COUNT(MARG_L) AS N_MARG, SUM(TOV_L) AS S_TOV, COUNT(TOV_L) AS N_TOV
+  SUM(MARG_L) AS S_MARG, COUNT(MARG_L) AS N_MARG, SUM(TOV_L) AS S_TOV, COUNT(TOV_L) AS N_TOV,
+  SUM(HET_L) AS S_HET, COUNT(HET_L) AS N_HET, SUM(HT_L) AS S_HT, COUNT(HT_L) AS N_HT
 FROM base
 GROUP BY PERIOD, SR, SEGMENT, USAGE, VISCOSITY, KIMAP, BRAND, QNR
 """
 PRICE_COLS = ["PERIOD", "SR", "SEGMENT", "USAGE", "VISCOSITY", "KIMAP", "BRAND", "QNR",
-              "S_HJ", "N_HJ", "S_HTO", "N_HTO", "S_MARG", "N_MARG", "S_TOV", "N_TOV"]
+              "S_HJ", "N_HJ", "S_HTO", "N_HTO", "S_MARG", "N_MARG", "S_TOV", "N_TOV",
+              "S_HET", "N_HET", "S_HT", "N_HT"]   # 1 Jan: HET & Harga Tebus per liter (kolom saja, tanpa bagian baru)
 TOV_SQL = ("SAFE_DIVIDE(SAFE_CAST(MARGIN_SURVEY AS FLOAT64) + IFNULL(SAFE_CAST(TRADE_PROMO AS FLOAT64), 0) "
            "+ IFNULL(SAFE_CAST(LOYALTY AS FLOAT64), 0), {content})")
 
@@ -121,11 +125,13 @@ def retail_rows_from_frame(prepared: pd.DataFrame, period_a: dict, period_b: dic
         "QNR": d[c("QNR")].astype(str).str.strip().str.upper() if c("QNR") else "",
         "HJ": d["HJ_L"], "HTO": d["HTO_L"] if "HTO_L" in d else float("nan"),
         "MARG": d["MARG_L"] if "MARG_L" in d else float("nan"),
-        "TOV": (d["TOV"] / d["CONTENT_VALID"]) if "TOV" in d and "CONTENT_VALID" in d else float("nan")})
+        "TOV": (d["TOV"] / d["CONTENT_VALID"]) if "TOV" in d and "CONTENT_VALID" in d else float("nan"),
+        "HET": d["HET_L"] if "HET_L" in d else float("nan"), "HT": d["HT_L"] if "HT_L" in d else float("nan")})
     g = out.groupby(PRICE_COLS[:8], dropna=False)
     agg = g.agg(S_HJ=("HJ", "sum"), N_HJ=("HJ", "count"), S_HTO=("HTO", "sum"), N_HTO=("HTO", "count"),
                 S_MARG=("MARG", "sum"), N_MARG=("MARG", "count"), S_TOV=("TOV", "sum"),
-                N_TOV=("TOV", "count")).reset_index()
+                N_TOV=("TOV", "count"), S_HET=("HET", "sum"), N_HET=("HET", "count"),
+                S_HT=("HT", "sum"), N_HT=("HT", "count")).reset_index()
     return agg[PRICE_COLS]
 
 
@@ -243,7 +249,10 @@ def build_dataset(plan_rows: pd.DataFrame, price_rows: pd.DataFrame, period_a: d
         marg, nm = _mean(k, "MARG")
         hto, _ = _mean(k, "HTO")
         tov, nt = _mean(k, "TOV")
-        return {"hj": hj, "n": n, "marg": marg, "n_marg": nm, "hto": hto, "tov": tov, "n_tov": nt}
+        het, _ = _mean(k, "HET")
+        ht, _ = _mean(k, "HT")
+        return {"hj": hj, "n": n, "marg": marg, "n_marg": nm, "hto": hto, "tov": tov, "n_tov": nt,
+                "het": het, "harga_tebus": ht}
 
     def ptpl_name(kimap: str) -> str | None:
         k = PA[(PA["KIMAP"] == kimap) & (PA["BRAND"] == "PERTAMINA")] if not PA.empty else PA
@@ -392,7 +401,9 @@ def _price_cat(P: pd.DataFrame, seg: str, usage: str, visc: str, brand: str, min
     hto, _ = _mean(k, "HTO")
     marg, _ = _mean(k, "MARG")
     tov, _ = _mean(k, "TOV")
-    return {"hj": hj, "hto": hto, "marg": marg, "tov": tov, "n": n}
+    het, _ = _mean(k, "HET")
+    ht, _ = _mean(k, "HT")
+    return {"hj": hj, "hto": hto, "marg": marg, "tov": tov, "n": n, "het": het, "harga_tebus": ht}
 
 
 def _category_leaders(A: pd.DataFrame, B: pd.DataFrame, PA: pd.DataFrame, cats: list[dict], has_b: bool,
@@ -594,10 +605,13 @@ def _second_tier(A: pd.DataFrame, B: pd.DataFrame, PA: pd.DataFrame, pairs: list
             pk = PA[(PA["KIMAP"] == r.PAIR_KIMAP) & (PA["BRAND"] == r.BRAND)] if not PA.empty else PA
             hj, n = _mean(pk, "HJ") if not pk.empty else (None, 0)
             hto, _ = _mean(pk, "HTO") if not pk.empty else (None, 0)
+            het, _ = _mean(pk, "HET") if not pk.empty else (None, 0)
+            ht, _ = _mean(pk, "HT") if not pk.empty else (None, 0)
             rows.append({"viscosity": str(r.VISCOSITY), "brand": r.BRAND, "series": str(r.SERIES).title(),
                          "kimap": str(r.PAIR_KIMAP), "ptpl_h2h": names.get(str(r.PAIR_KIMAP)), "carry": int(r.out_a),
                          "delta_pct": d_out, "av": _r(r.av_a, 2), "delta_av": d_av,
-                         "hj": hj if n >= min_n else None, "hto": hto if n >= min_n else None})
+                         "hj": hj if n >= min_n else None, "hto": hto if n >= min_n else None,
+                         "het": het if n >= min_n else None, "harga_tebus": ht if n >= min_n else None})
         out[seg] = rows
     return out
 

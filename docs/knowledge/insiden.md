@@ -23,3 +23,4 @@
 
 Izin terverifikasi (11 Nov): SA punya `geminidataanalytics.dataAgentUser/StatelessUser/Viewer` di level project
 `ptpl-land-dev`; Data Viewer di 4 tabel Sell-out (level tabel); `bigquery.jobUser`; `aiplatform.editor`.
+| 1 Jan | GE (klien MIR): halaman V7 P05 kolom HET & Harga Tebus selalu "—" ("padahal ada di survey"); judul subbagian "MCO · AUTOMATIC" sangat besar & keterangan menempel | Kesalahan kode, bukan data: `RETAIL_SQL` battlefield hanya menarik HJ/HTO/Margin/TOV. Cek BQ Q4: 64.187 baris, HET terisi 64.162, Harga Tebus 64.187. Judul: CSS contoh/heading buatan Claude tanpa batas ukuran | `battlefield_data.py` (disetujui Jason: "hanya menambah kolom, jangan segmen/part baru"): HET/L & Harga Tebus/L (`het`, `harga_tebus`) di harga per produk/kategori/second tier; tampilan template standar tidak berubah. Cetakan: `LAYOUT_GUARD` h2 11px/h3 8,5px + keterangan 7,4px, aturan 11 (hanya class contoh, tanpa font-size). Perlu deploy |
